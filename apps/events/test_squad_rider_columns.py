@@ -80,7 +80,7 @@ def test_an_expanded_squad_offers_every_column_of_the_signup_list(client, event,
     squad_columns = [key.removeprefix("sq_") for key in _header_keys(body, 'class="table table-xs squad-member-table"')]
 
     assert squad_columns == signup_columns
-    assert {"zwid", "timezone", "zftp", "zmap", "zmap_wkg", "zauth", "notes"} <= set(squad_columns)
+    assert {"zwid", "timezone", "zftp", "zftp_wkg", "zmap", "zmap_wkg", "zauth", "notes"} <= set(squad_columns)
     # Every column has its box in the By Squad menu, and so do the 53 Zwift Racing extras.
     boxes = re.findall(r'squad-col-toggle" data-col="sq_([a-z0-9_]+)"', body)
     assert set(squad_columns) <= set(boxes)
@@ -124,6 +124,31 @@ def test_new_squad_columns_start_hidden():
     template = (Path(__file__).resolve().parents[2] / "templates/events/_squads_panel.html").read_text()
     defaults = template[template.index("var STORAGE_KEY = 'event_squad_cols';") :]
     defaults = defaults[: defaults.index("};")]
-    keys = ("zwid", "timezone", "squad_gender", "zftp", "zmap", "zmap_wkg", "zauth", "event_role", "notes")
+    keys = ("zwid", "timezone", "squad_gender", "zftp", "zftp_wkg", "zmap", "zmap_wkg", "zauth", "event_role", "notes")
     for key in (*keys, "custom_answers"):
         assert f"sq_{key}: false" in defaults, key
+
+
+@pytest.mark.django_db
+def test_the_captain_columns_open_a_rider_card(client, event, signup, event_admin, user_model):
+    """A captain who rides in the squad gets their member card; one who doesn't, their account's."""
+    squad = signup.user.squad_memberships.get().squad
+    squad.captains.add(signup.user)
+    coach = user_model.objects.create_user(
+        username="coach", email="coach@example.test", first_name="Cy", last_name="C", discord_id="555"
+    )
+    squad.vice_captains.add(coach)
+
+    body = _page(client, event_admin, event)
+
+    def cell(key):
+        start = body.index(f'<td data-scol="{key}">')
+        return body[start : body.index("</td>", body.index("data-user-tooltip", start))]
+
+    captain = cell("sqf_captain")
+    assert f'href="{reverse("accounts:public_profile", args=[signup.user.pk])}"' in captain
+    assert "https://zwiftpower.com/profile.php?z=4242" in captain
+    vice = cell("sqf_vice")
+    assert f'href="{reverse("accounts:public_profile", args=[coach.pk])}"' in vice
+    assert 'href="https://discord.com/users/555"' in vice
+    assert "No ZP/ZR data" in vice

@@ -187,7 +187,7 @@ _ZWIFT = ExportGroup(
     "Zwift",
     (
         ExportColumn("zftp", "zFTP", _entry("z_ftp"), table_cols=("col:zftp",)),
-        ExportColumn("zftp_wkg", "zFTP W/kg", _entry("z_ftp_wkg"), table_cols=("col:zftp",)),
+        ExportColumn("zftp_wkg", "zFTP W/kg", _entry("z_ftp_wkg"), table_cols=("col:zftp_wkg",)),
         ExportColumn("zmap", "zMAP", _entry("z_map"), table_cols=("col:zmap",)),
         ExportColumn("zmap_wkg", "zMAP W/kg", _entry("z_map_wkg"), table_cols=("col:zmap_wkg",)),
     ),

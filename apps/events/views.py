@@ -1479,6 +1479,22 @@ def _attach_squad_members(event, squads) -> None:
         squad.enriched_members = members.get(squad.pk, [])
 
 
+def _leader_card(user: User) -> dict:
+    """Card data for a captain or vice-captain who is not a member of their squad.
+
+    Returns:
+        The fields ``_squad_leader_card.html`` reads that the account itself has; no
+        ZwiftPower or Zwift Racing data, which only members are looked up for.
+
+    """
+    return {
+        "user": user,
+        "zwid": user.zwid,
+        "is_race_ready": user.is_race_ready,
+        "is_extra_verified": user.is_extra_verified,
+    }
+
+
 def _squads_panel_context(request: HttpRequest, event, squads, *, enriched_signups) -> dict:
     """Build what the By Squad tab (``events/_squads_panel.html``) reads.
 
@@ -1507,6 +1523,11 @@ def _squads_panel_context(request: HttpRequest, event, squads, *, enriched_signu
             member["signup_entry"] = signup_entries.get(member["user"].pk)
         names = [m["user"].get_full_name() or m["user"].discord_username for m in squad.enriched_members]
         squad.member_names_tooltip = ", ".join(names) if names else "No members"
+        # The Captain and Vice Captain columns open the same rider card as a member's name: the
+        # rider's member row when they ride in the squad, else what their account alone says.
+        by_user = {m["user"].pk: m for m in squad.enriched_members}
+        squad.captain_cards = [by_user.get(u.pk) or _leader_card(u) for u in squad.captains.all()]
+        squad.vice_captain_cards = [by_user.get(u.pk) or _leader_card(u) for u in squad.vice_captains.all()]
         # Squad.tag_list is the squad's tags as the event spells and orders them -- the same
         # list the Tags column renders. Carried here as JSON for the tag filter's data
         # attribute, so the filter can never disagree with the badges beside it (rendered

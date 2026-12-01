@@ -1,0 +1,8 @@
+{% comment %}
+  A captain or vice-captain in the By Squad table's Captain / Vice Captain columns: the same name
+  and rider card (profile, Discord DM, ZwiftPower, Zwift Racing) as a member's name in the squad's
+  rider table. ``member`` is their member row, or views._leader_card's for a non-member.
+{% endcomment %}
+<div class="py-0.5">
+  {% include "accounts/_user_tooltip.html" with display_name=member.user.get_full_name|default:member.user.discord_username user_id=member.user.pk discord_id=member.user.discord_id discord_avatar_url=member.user.discord_avatar_url zwid=member.zwid zp_category=member.zp_category zp_category_w=member.zp_category_w zr_category=member.zr_category zr_v2=member.zr_v2_category zr_rating=member.zr_rating zr_phenotype=member.zr_phenotype zr_age=member.zr_age is_race_ready=member.is_race_ready is_extra_verified=member.is_extra_verified in_zwiftpower=member.in_zwiftpower in_zwiftracing=member.in_zwiftracing %}
+</div>

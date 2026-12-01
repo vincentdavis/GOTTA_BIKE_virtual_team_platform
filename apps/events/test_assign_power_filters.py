@@ -97,7 +97,7 @@ def test_signup_table_shows_the_metrics(client, event, powered_rider, bare_rider
 
     assert 'data-col="zftp"' in body
     assert 'data-col="zmap"' in body
-    assert 'data-sort-value="248.0"' in body   # watts sorts, W/kg rides along underneath
+    assert 'data-sort-value="248.0"' in body
     assert "3.76" in body
 
 
@@ -118,6 +118,20 @@ def test_zmap_watts_and_wkg_are_separate_columns(client, event, powered_rider, e
     assert "5.15" not in _cell(body, "zmap")
     assert 'data-sort-value="5.15' in _cell(body, "zmap_wkg")
     assert ">5.15<" in _cell(body, "zmap_wkg")
+
+
+@pytest.mark.django_db
+def test_zftp_watts_and_wkg_are_separate_columns(client, event, powered_rider, event_admin) -> None:
+    """As zMAP's are: its own header, its own box in Columns, and its own sort."""
+    client.force_login(event_admin)
+    body = client.get(reverse("events:event_detail", args=[event.pk])).content.decode()
+
+    assert '<th data-col="zftp_wkg" data-sort="num"' in body
+    assert 'col-toggle" data-col="zftp_wkg" checked> zFTP W/kg' in body
+    assert "248w" in _cell(body, "zftp")
+    assert "3.76" not in _cell(body, "zftp")
+    assert 'data-sort-value="3.75' in _cell(body, "zftp_wkg")
+    assert ">3.76<" in _cell(body, "zftp_wkg")
 
 
 @pytest.mark.django_db
