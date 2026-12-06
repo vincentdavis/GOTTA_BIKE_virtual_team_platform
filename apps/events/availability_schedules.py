@@ -15,7 +15,9 @@ Three rules keep it predictable:
   passed waits for next week (``not_before``) rather than posting at once.
 
 It never touches a sheet made by hand, except to stay out of its way: a week that already has
-a sheet covering the same dates is skipped, and the schedule page says so.
+a sheet starting the same day is skipped, and the schedule page says so. A sheet that only
+shares some days (a captain's Monday-to-Sunday weeks beside a schedule's Friday-to-Thursday
+ones) does not stop a post; the preview points the overlap out instead.
 """
 
 from __future__ import annotations
@@ -34,6 +36,10 @@ from apps.events.series import zone
 from apps.events.tz_utils import convert_grid_to_local, convert_local_to_utc
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from django.db.models import QuerySet
+
     from apps.accounts.models import User
     from apps.events.models import AvailabilityGridTemplate, Squad
 
@@ -248,6 +254,69 @@ def sheet_days(schedule: AvailabilitySchedule, day: date) -> tuple[date, date] |
     return first, first + timedelta(days=schedule.template.default_length_days - 1)
 
 
+def _other_sheets(schedule: AvailabilitySchedule) -> QuerySet[AvailabilityGrid]:
+    """Find the squad's weekly sheets this schedule did not make.
+
+    Returns:
+        Them, oldest first, so a skip names the sheet that was there first, not one made
+        since.
+
+    """
+    sheets = schedule.squad.availability_grids.filter(kind=AvailabilityGrid.Kind.WEEKLY)
+    if schedule.pk:
+        sheets = sheets.exclude(schedule_id=schedule.pk)
+    return sheets.order_by("created_at", "pk")
+
+
+def _first_local_day(grid: AvailabilityGrid) -> date:
+    """Work out the day a sheet starts on, in the timezone it was made in.
+
+    Returns:
+        The local date.
+
+    """
+    starts = datetime.combine(grid.start_date, time.fromisoformat(grid.start_time), tzinfo=UTC)
+    return starts.astimezone(zone(grid.grid_timezone)).date()
+
+
+@dataclass(frozen=True)
+class InTheWay:
+    """The squad's own sheets over a coming sheet's dates."""
+
+    same_start: AvailabilityGrid | None  # starts the same day: the post is skipped
+    overlapping: tuple[AvailabilityGrid, ...]  # shares some days: the post goes ahead
+
+
+def sheets_in_the_way(
+    schedule: AvailabilitySchedule, first: date, sheets: Iterable[AvailabilityGrid] | None = None
+) -> InTheWay:
+    """Find the squad's other sheets that share days with the sheet starting on ``first``.
+
+    Args:
+        schedule: The schedule (with a template).
+        first: The coming sheet's first local day.
+        sheets: The squad's other sheets, oldest first, when already fetched; looked up when
+            None.
+
+    Returns:
+        The one starting the same day (a duplicate), and the rest that overlap.
+
+    """
+    template = schedule.template
+    start_utc, end_utc, _, _ = template_span_utc(template, first, template.start_time, template.grid_timezone)
+    if sheets is None:
+        sheets = _other_sheets(schedule).filter(start_date__lte=end_utc, end_date__gte=start_utc)
+    same_start, overlapping = None, []
+    for grid in sheets:
+        if grid.start_date > end_utc or grid.end_date < start_utc:
+            continue
+        if same_start is None and (grid.start_date == start_utc or _first_local_day(grid) == first):
+            same_start = grid
+        else:
+            overlapping.append(grid)
+    return InTheWay(same_start, tuple(overlapping))
+
+
 @dataclass(frozen=True)
 class Upcoming:
     """One coming post, for the schedule page's preview."""
@@ -258,15 +327,23 @@ class Upcoming:
     reminders: tuple[datetime, ...]
     closes_at: datetime | None
     skipped: bool
+    #: Title of a sheet the squad already has starting the same day; the post will be skipped.
+    duplicate: str = ""
+    #: Titles of the squad's sheets that share some of its days; it is still posted.
+    overlaps: tuple[str, ...] = ()
 
 
-def upcoming(schedule: AvailabilitySchedule, now: datetime, count: int = 3) -> list[Upcoming]:
+def upcoming(
+    schedule: AvailabilitySchedule, now: datetime, count: int = 3, *, check_sheets: bool = False
+) -> list[Upcoming]:
     """List the next posts the schedule will make, with their reminders and closing time.
 
     Args:
         schedule: The schedule.
         now: The current time.
         count: How many to list.
+        check_sheets: Also look for the squad's own sheets in each one's way (one query);
+            the preview does, the squad cards don't.
 
     Returns:
         Up to ``count`` coming posts, earliest first; a skipped one is listed and marked.
@@ -275,10 +352,14 @@ def upcoming(schedule: AvailabilitySchedule, now: datetime, count: int = 3) -> l
     after = max(now, schedule.not_before)
     day = latest_post_day(schedule, after) + timedelta(days=7)
     made = set(schedule.grids.values_list("scheduled_for", flat=True)) if schedule.pk else set()
+    others = None
+    if check_sheets and schedule.template is not None:
+        others = list(_other_sheets(schedule).filter(end_date__gte=after.date() - timedelta(days=1)))
     result = []
     while len(result) < count:
         if day not in made:
             span = sheet_days(schedule, day)
+            in_the_way = sheets_in_the_way(schedule, span[0], others) if others is not None and span else None
             result.append(
                 Upcoming(
                     post_at=post_at(schedule, day),
@@ -291,6 +372,8 @@ def upcoming(schedule: AvailabilitySchedule, now: datetime, count: int = 3) -> l
                         else None
                     ),
                     skipped=day == schedule.skip_date,
+                    duplicate=in_the_way.same_start.title if in_the_way and in_the_way.same_start else "",
+                    overlaps=tuple(grid.title for grid in in_the_way.overlapping) if in_the_way else (),
                 )
             )
         day += timedelta(days=7)
@@ -460,20 +543,19 @@ def _post_due_sheet(schedule: AvailabilitySchedule, now: datetime) -> None:
         _note_once(schedule, f"No sheet was made: the event ends on {squad.event.end_date:%a %-d %b}.", now)
         return
 
-    start_utc, end_utc, _, _ = template_span_utc(template, first, template.start_time, template.grid_timezone)
-    clash = (
-        squad.availability_grids
-        .filter(kind=AvailabilityGrid.Kind.WEEKLY, start_date__lte=end_utc, end_date__gte=start_utc)
-        .exclude(schedule=schedule)
-        .first()
-    )
-    if clash:
+    in_the_way = sheets_in_the_way(schedule, first)
+    if in_the_way.same_start:
         _note_once(
             schedule,
-            f"Skipped the {day:%a %-d %b} sheet: the squad already has {_sheet_label(clash)} for those dates.",
+            f"Skipped the {day:%a %-d %b} sheet: the squad already has {_sheet_label(in_the_way.same_start)}"
+            f" starting {first:%a %-d %b}.",
             now,
         )
         return
+    overlap_note = ""
+    if in_the_way.overlapping:
+        labels = ", ".join(_sheet_label(grid) for grid in in_the_way.overlapping)
+        overlap_note = f" It shares days with {labels}."
 
     publish = schedule.publish_mode == AvailabilitySchedule.PublishMode.PUBLISH
     try:
@@ -491,13 +573,17 @@ def _post_due_sheet(schedule: AvailabilitySchedule, now: datetime) -> None:
 
     if not publish:
         sent = _dm_captains_about_draft(schedule, grid)
-        _note(schedule, f"Made the draft {_sheet_label(grid)} and DMed {sent} captain{'s' * (sent != 1)}.", now)
+        _note(
+            schedule,
+            f"Made the draft {_sheet_label(grid)} and DMed {sent} captain{'s' * (sent != 1)}.{overlap_note}",
+            now,
+        )
         return
     result = _post_grid_published_notification(None, squad.event, squad, grid, base_url=schedule.base_url)
     if result is True:
-        _note(schedule, f"Published {_sheet_label(grid)} and posted it to the squad's channel.", now)
+        _note(schedule, f"Published {_sheet_label(grid)} and posted it to the squad's channel.{overlap_note}", now)
     else:
-        _note(schedule, f"Published {_sheet_label(grid)}, but couldn't post it to Discord. {result}", now)
+        _note(schedule, f"Published {_sheet_label(grid)}, but couldn't post it to Discord. {result}{overlap_note}", now)
 
 
 def _close_if_due(schedule: AvailabilitySchedule, grid: AvailabilityGrid, now: datetime) -> bool:

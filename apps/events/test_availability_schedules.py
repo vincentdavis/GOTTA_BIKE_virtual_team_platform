@@ -198,24 +198,72 @@ def test_a_skipped_week_makes_no_sheet(schedule):
     assert _fresh(schedule).last_note == "Skipped the Fri 20 Nov sheet, as asked."
 
 
-@pytest.mark.django_db
-def test_a_week_that_already_has_a_sheet_made_by_hand_is_skipped(schedule, squad):
-    by_hand = AvailabilityGrid.objects.create(
+def _by_hand(
+    squad: Squad, title: str, first: date, *, days: int = 7, start_time: str = "19:00", tz: str = "UTC"
+) -> AvailabilityGrid:
+    return AvailabilityGrid.objects.create(
         squad=squad,
-        title="Captain's own",
-        start_date=date(2026, 11, 30),
-        end_date=date(2026, 12, 6),
-        start_time="19:00",
+        title=title,
+        start_date=first,
+        end_date=first + timedelta(days=days - 1),
+        start_time=start_time,
         end_time="21:00",
         slot_duration=60,
+        grid_timezone=tz,
     )
+
+
+@pytest.mark.django_db
+def test_a_week_that_already_has_a_sheet_starting_the_same_day_is_skipped(schedule, squad):
+    by_hand = _by_hand(squad, "Captain's own", date(2026, 11, 27))
 
     with _post() as send:
         run_schedules(at(FRIDAY, 18, 5))
 
     assert list(AvailabilityGrid.objects.all()) == [by_hand]
     send.assert_not_called()
-    assert '"Captain\'s own"' in _fresh(schedule).last_note
+    assert _fresh(schedule).last_note == (
+        'Skipped the Fri 20 Nov sheet: the squad already has "Captain\'s own" starting Fri 27 Nov.'
+    )
+
+
+@pytest.mark.django_db
+def test_a_sheet_starting_the_same_local_day_is_a_duplicate_whatever_its_utc_date(schedule, squad):
+    """20:00 on Friday 27 Nov in Los Angeles is 04:00 on Saturday 28 Nov UTC."""
+    _by_hand(squad, "West coast week", date(2026, 11, 28), start_time="04:00", tz="America/Los_Angeles")
+
+    with _post() as send:
+        run_schedules(at(FRIDAY, 18, 5))
+
+    assert not AvailabilityGrid.objects.filter(schedule=schedule).exists()
+    send.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_a_sheet_sharing_only_some_days_does_not_stop_the_post(schedule, squad):
+    """The squad's own Monday-to-Sunday week beside the schedule's Friday-to-Thursday one."""
+    _by_hand(squad, "Mon to Sun", date(2026, 11, 30))
+
+    with _post() as send:
+        run_schedules(at(FRIDAY, 18, 5))
+
+    grid = AvailabilityGrid.objects.get(schedule=schedule)
+    assert grid.start_date == date(2026, 11, 27)
+    send.assert_called_once()
+    assert _fresh(schedule).last_note.endswith('It shares days with "Mon to Sun".')
+
+
+@pytest.mark.django_db
+def test_the_skip_note_keeps_naming_the_sheet_that_was_there_first(schedule, squad):
+    """A sheet made after the skip, while the post is still being retried, doesn't take the blame."""
+    _by_hand(squad, "First", date(2026, 11, 27))
+    with _post():
+        run_schedules(at(FRIDAY, 18, 5))
+    _by_hand(squad, "Made later", date(2026, 11, 27))
+    with _post():
+        run_schedules(at(FRIDAY, 22))
+
+    assert '"First"' in _fresh(schedule).last_note
 
 
 @pytest.mark.django_db
@@ -419,6 +467,22 @@ def test_the_preview_follows_daylight_saving(schedule):
     assert [u.post_at.hour for u in coming] == [0, 0, 1]
 
 
+@pytest.mark.django_db
+def test_the_preview_says_which_sheets_are_in_the_way(schedule, squad):
+    _by_hand(squad, "Same day", date(2026, 11, 27))
+    _by_hand(squad, "Mon to Sun", date(2026, 12, 7))
+
+    plain = upcoming(schedule, at(FRIDAY, 12))
+    checked = upcoming(schedule, at(FRIDAY, 12), check_sheets=True)
+
+    assert [(u.duplicate, u.overlaps) for u in plain] == [("", ())] * 3
+    assert [(u.duplicate, u.overlaps) for u in checked] == [
+        ("Same day", ()),  # Fri 27 Nov: not posted
+        ("", ("Mon to Sun",)),  # Fri 4 - Thu 10 Dec: posted beside it
+        ("", ("Mon to Sun",)),  # Fri 11 - Thu 17 Dec
+    ]
+
+
 # -- The page -----------------------------------------------------------------------------------
 
 
@@ -548,6 +612,31 @@ def test_the_preview_redraws_from_the_unsaved_form(client, event, squad, templat
     assert "Mon" in body
     assert "09:30" in body
     assert "Stays open" in body
+    assert "Shares days with" not in body
+
+
+@pytest.mark.django_db
+def test_the_preview_warns_about_a_sheet_sharing_days(client, event, squad, template, captain):
+    today = timezone.now().date()
+    _by_hand(squad, "Long block", today - timedelta(days=1), days=60)
+    client.force_login(captain)
+    response = client.post(
+        reverse("events:availability_schedule_preview", args=[event.pk, squad.pk]),
+        {
+            "template": template.pk,
+            "weekday": 0,
+            "post_time": "09:30",
+            "schedule_timezone": "UTC",
+            "starts_after_days": 3,
+            "reminder_days": ["1"],
+            "publish_mode": "publish",
+        },
+    )
+
+    body = response.content.decode()
+    assert body.count("Shares days with &ldquo;Long block&rdquo;") == 3
+    assert "To line the weeks up" in body
+    assert "Not posted" not in body
 
 
 @pytest.mark.django_db

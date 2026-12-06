@@ -109,9 +109,11 @@ def _history(schedule: AvailabilitySchedule) -> list[AvailabilityGrid]:
 
 def _preview_context(schedule: AvailabilitySchedule) -> dict:
     now = timezone.now()
+    coming = availability_schedules.upcoming(schedule, now, check_sheets=True) if schedule.template_id else []
     return {
         "preview_schedule": schedule,
-        "upcoming": availability_schedules.upcoming(schedule, now) if schedule.template_id else [],
+        "upcoming": coming,
+        "any_overlap": any(u.overlaps for u in coming),
         "now": now,
         "tz": availability_schedules.zone(schedule.schedule_timezone),
     }

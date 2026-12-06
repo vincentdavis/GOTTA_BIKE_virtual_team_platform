@@ -21,12 +21,20 @@
       </thead>
       <tbody>
         {% for u in upcoming %}
-        <tr{% if u.skipped %} class="text-base-content/50"{% endif %}>
+        <tr{% if u.skipped or u.duplicate %} class="text-base-content/50"{% endif %}>
           <td class="whitespace-nowrap">
             {{ u.post_at|timezone:tz|date:"D j M, H:i" }}
-            {% if u.skipped %}<span class="badge badge-warning badge-xs ml-1">Skipped</span>{% endif %}
+            {% if u.skipped %}<span class="badge badge-warning badge-xs ml-1">Skipped</span>
+            {% elif u.duplicate %}<span class="badge badge-warning badge-xs ml-1">Not posted</span>{% endif %}
           </td>
-          <td class="whitespace-nowrap">{{ u.first_day|date:"D j M" }} &ndash; {{ u.last_day|date:"D j M" }}</td>
+          <td>
+            <span class="whitespace-nowrap">{{ u.first_day|date:"D j M" }} &ndash; {{ u.last_day|date:"D j M" }}</span>
+            {% if u.duplicate %}
+            <p class="text-xs">The squad already has &ldquo;{{ u.duplicate }}&rdquo; starting that day.</p>
+            {% elif u.overlaps %}
+            <p class="text-xs text-warning">Shares days with {% for title in u.overlaps %}&ldquo;{{ title }}&rdquo;{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+            {% endif %}
+          </td>
           <td>
             {% for reminder in u.reminders %}{{ reminder|timezone:tz|date:"D j M" }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-base-content/50">None</span>{% endfor %}
           </td>
@@ -41,6 +49,12 @@
   <p class="text-xs text-base-content/60 mt-1">
     Times are {{ tz }}. Each sheet runs {{ preview_schedule.template.default_length_days }} day{{ preview_schedule.template.default_length_days|pluralize }}, the length set on its template.
   </p>
+  {% if any_overlap %}
+  <p class="text-xs text-warning mt-1">
+    A sheet that shares days with one the squad already has is still posted, so riders see both.
+    To line the weeks up, change <strong>Sheet starts</strong> so each sheet begins on the same weekday as the squad's own.
+  </p>
+  {% endif %}
   {% else %}
   <p class="text-sm text-base-content/60">Pick a template to see the coming sheets.</p>
   {% endif %}
