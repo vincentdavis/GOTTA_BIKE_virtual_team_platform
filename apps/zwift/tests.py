@@ -330,3 +330,115 @@ def test_zwift_connections_service_error(membership_admin_client, monkeypatch):
 
     assert resp.status_code == 200
     assert b"reach the Zwift service" in resp.content
+
+
+# --- coming back to the page that sent the rider (an event signup) ---------------------------
+
+_EVENT_NEXT = "/events/5/?signup=1"
+
+
+def _capture_authorize(monkeypatch) -> dict:
+    """Patch the consent-URL call and record the return URL it was given.
+
+    Args:
+        monkeypatch: The pytest fixture.
+
+    Returns:
+        A dict that gets ``return_url`` once the connect view runs.
+
+    """
+    captured = {}
+
+    def _fake_authorize(user_id, return_url, *, prompt_login=False):
+        captured["return_url"] = return_url
+        return "https://secure.zwift.com/auth/realms/zwift/authorize?state=abc"
+
+    monkeypatch.setattr("apps.zwift.client.get_authorize_url", _fake_authorize)
+    return captured
+
+
+@pytest.mark.django_db
+def test_connect_carries_next_on_the_return_url(logged_in_client, monkeypatch):
+    captured = _capture_authorize(monkeypatch)
+
+    logged_in_client.post(reverse("zwift:zauth_connect"), {"next": _EVENT_NEXT})
+
+    assert captured["return_url"].endswith(f"{reverse('zwift:zauth')}?next=%2Fevents%2F5%2F%3Fsignup%3D1")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("next_url", ["https://evil.example/", "//evil.example/x", ""])
+def test_connect_drops_a_next_that_leaves_the_site(logged_in_client, monkeypatch, next_url):
+    captured = _capture_authorize(monkeypatch)
+
+    logged_in_client.post(reverse("zwift:zauth_connect"), {"next": next_url})
+
+    assert captured["return_url"].endswith(reverse("zwift:zauth"))
+
+
+@pytest.mark.django_db
+def test_connect_failure_goes_back_to_next(logged_in_client, monkeypatch):
+    """The rider stays on the event, where the error and the Link Zwift step both show."""
+    monkeypatch.setattr("apps.zwift.client.get_authorize_url", lambda *a, **k: None)
+
+    resp = logged_in_client.post(reverse("zwift:zauth_connect"), {"next": _EVENT_NEXT})
+
+    assert resp.status_code == 302
+    assert resp["Location"] == _EVENT_NEXT
+
+
+def _connected(monkeypatch) -> None:
+    """Make the service report the rider as connected.
+
+    Args:
+        monkeypatch: The pytest fixture.
+
+    """
+    monkeypatch.setattr("apps.zwift.client.is_configured", lambda: True)
+    monkeypatch.setattr(
+        "apps.zwift.client.get_connection_status",
+        lambda user_id: {"connected": True, "zwid": "12345", "zwift_user_id": "uuid-1", "connected_at": None},
+    )
+    monkeypatch.setattr("apps.zwift.client.get_racing_profile", lambda user_id: None)
+
+
+@pytest.mark.django_db
+def test_the_return_from_zwift_syncs_then_goes_to_next(logged_in_client, user, monkeypatch):
+    """Verified before the redirect, so the event page already sees the link."""
+    _connected(monkeypatch)
+
+    resp = logged_in_client.get(reverse("zwift:zauth"), {"next": _EVENT_NEXT, "status": "connected", "zwid": "12345"})
+
+    assert resp.status_code == 302
+    assert resp["Location"] == _EVENT_NEXT
+    user.refresh_from_db()
+    assert user.is_zauth_verified
+
+
+@pytest.mark.django_db
+def test_a_cancelled_consent_also_goes_back_to_next(logged_in_client, monkeypatch):
+    monkeypatch.setattr("apps.zwift.client.is_configured", lambda: True)
+    monkeypatch.setattr("apps.zwift.client.get_connection_status", lambda user_id: {"connected": False})
+
+    resp = logged_in_client.get(reverse("zwift:zauth"), {"next": _EVENT_NEXT, "status": "error"})
+
+    assert resp.status_code == 302
+    assert resp["Location"] == _EVENT_NEXT
+
+
+@pytest.mark.django_db
+def test_next_without_a_return_from_zwift_just_shows_the_page(logged_in_client, monkeypatch):
+    _connected(monkeypatch)
+
+    resp = logged_in_client.get(reverse("zwift:zauth"), {"next": _EVENT_NEXT})
+
+    assert resp.status_code == 200
+
+
+@pytest.mark.django_db
+def test_an_offsite_next_on_the_return_is_ignored(logged_in_client, monkeypatch):
+    _connected(monkeypatch)
+
+    resp = logged_in_client.get(reverse("zwift:zauth"), {"next": "https://evil.example/", "status": "connected"})
+
+    assert resp.status_code == 200

@@ -1635,8 +1635,13 @@ def event_detail_view(request: HttpRequest, pk: int) -> HttpResponse:
     user_signup = event.signups.filter(user=request.user).first()
     # What would stop this rider signing up, with where to fix each -- shown in the signup dialog
     # instead of the form. Only asked while signups are open and they are not already on the event.
+    # A fix that goes to Zwift and back (linking the account) returns to this page with the
+    # dialog open (?signup=1), so the rider carries straight on to the form.
     signup_blocker_details = (
-        blocker_details(signup_blockers(event, request.user))
+        blocker_details(
+            signup_blockers(event, request.user),
+            return_to=f"{reverse('events:event_detail', args=[event.pk])}?signup=1",
+        )
         if event.signups_open and not (user_signup and user_signup.status == EventSignup.Status.REGISTERED)
         else []
     )
@@ -7507,7 +7512,12 @@ def squad_invite_view(request: HttpRequest, token: str) -> HttpResponse:
                 "already_member": already_member,
                 "token": token,
                 "pending_roles": pending_roles,
-                "signup_blockers": blocker_details(blockers),
+                # Linking Zwift comes back to this invite, where Join Squad is then offered; any
+                # other fix leaves the rider to find their way back to the link themselves.
+                "signup_blockers": blocker_details(blockers, return_to=request.path),
+                "signup_blockers_leave_the_page": any(
+                    "connect_url" not in detail for detail in blocker_details(blockers)
+                ),
             },
         )
 

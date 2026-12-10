@@ -5,6 +5,11 @@ Zwift account via the GOTTA_BIKE Zwift API service. Tokens never touch this
 platform — the service is the source of truth, queried live through
 ``apps.zwift.client``. It is the only way a rider's Zwift account gets verified,
 so the profile, the verification page and the zauth banner all link here.
+
+A page that needs a linked account before the rider can carry on (an event whose signup
+requires it) posts its own address as ``next`` to the connect view. It rides along on the
+return URL, and once the status page has synced the verification it sends the rider back
+there instead of leaving them on this page.
 """
 
 from __future__ import annotations
@@ -16,12 +21,31 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_POST
 
 from apps.zwift import client, profile_fields, verification
 
 if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
+
+
+def _safe_next(request: HttpRequest, candidate: str | None) -> str | None:
+    """Accept a ``next`` address only if it stays on this site.
+
+    Args:
+        request: The HTTP request.
+        candidate: The ``next`` value the request carried.
+
+    Returns:
+        The address, or None when it is missing or points anywhere else.
+
+    """
+    if candidate and url_has_allowed_host_and_scheme(
+        candidate, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return candidate
+    return None
 
 
 @login_required
@@ -76,6 +100,13 @@ def zauth_view(request: HttpRequest) -> HttpResponse:
                 "You can change it on your profile.",
             )
 
+    # Sent here from a page waiting on the link (an event signup): go back to it now the
+    # verification is synced. Only on the return from consent -- visiting this page with a
+    # ?next= of your own just shows the page -- and only to an address on this site.
+    next_url = _safe_next(request, request.GET.get("next"))
+    if callback_status and next_url:
+        return redirect(next_url)
+
     context = {
         "configured": configured,
         "service_error": service_error,
@@ -93,7 +124,8 @@ def zauth_connect(request: HttpRequest) -> HttpResponse:
 
     Requests a consent URL from the service (with this page as the return URL)
     and 302s the user to Zwift. On any failure, returns to the status page with
-    an error message rather than leaving the user on a dead end.
+    an error message rather than leaving the user on a dead end. A ``next`` field
+    naming a page on this site is carried through, so the rider ends up back there.
 
     Args:
         request: The HTTP request.
@@ -102,12 +134,16 @@ def zauth_connect(request: HttpRequest) -> HttpResponse:
         A redirect to the Zwift consent URL, or back to the status page on error.
 
     """
-    return_url = request.build_absolute_uri(reverse("zwift:zauth"))
+    next_url = _safe_next(request, request.POST.get("next"))
+    return_path = reverse("zwift:zauth")
+    if next_url:
+        return_path = f"{return_path}?{urlencode({'next': next_url})}"
+    return_url = request.build_absolute_uri(return_path)
     authorize_url = client.get_authorize_url(str(request.user.pk), return_url)
     if not authorize_url:
         logfire.error("Could not start Zwift connect", user_id=request.user.pk)
         messages.error(request, "Could not start the Zwift connection right now. Please try again later.")
-        return redirect("zwift:zauth")
+        return redirect(next_url or "zwift:zauth")
     return redirect(authorize_url)
 
 

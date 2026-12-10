@@ -168,6 +168,13 @@ class Event(models.Model):
         default=False,
         help_text="Only Race Verified riders can sign up (or be added by a captain)",
     )
+    require_zauth_signup = models.BooleanField(
+        default=False,
+        help_text=(
+            "Only riders who have linked their Zwift account through Zwift Link (Zwift OAuth) can "
+            "sign up (or be added by a captain)"
+        ),
+    )
 
     # Event-level defaults for the availability builder's toggles. Each is a pair:
     #

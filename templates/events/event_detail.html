@@ -999,22 +999,51 @@
               The event's signup requirements (apps.events.signup_requirements) are not met: say
               what is missing and where to fix it, instead of offering a form the server would
               refuse. The same rule refuses the POST, a squad invite and a captain's add.
+
+              Laid out as numbered steps ending in the signup form, so a rider can see it is a
+              detour, not a dead end. Linking Zwift is a button, not a link: the connect view only
+              takes a POST, and it carries this page (with the dialog open) as the place to come
+              back to, so the rider lands on the form once Zwift has approved it.
             {% endcomment %}
-            <div class="alert alert-warning" role="alert">
-              <div>
-                <p class="font-semibold">Before you can sign up</p>
-                <p class="text-sm">This event requires:</p>
-                <ul class="list-disc list-inside text-sm mt-1 space-y-1">
-                  {% for blocker in signup_blockers %}
-                  <li>{{ blocker.needs|capfirst }} &mdash; <a href="{{ blocker.fix_url }}" class="link font-semibold">{{ blocker.fix_label }}</a></li>
-                  {% endfor %}
-                </ul>
-              </div>
-            </div>
+            <p class="font-semibold">Before you can sign up</p>
+            <p class="text-sm text-base-content/70">This event requires:</p>
+            <ol class="mt-3 space-y-4" aria-label="Steps to sign up">
+              {% for blocker in signup_blockers %}
+              <li class="flex items-start gap-3">
+                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-content" aria-hidden="true">{{ forloop.counter }}</span>
+                <div class="flex-1">
+                  <p class="font-medium">{{ blocker.needs|capfirst }}</p>
+                  {% if blocker.connect_url %}
+                  <p class="text-sm text-base-content/70">You&rsquo;ll go to Zwift to approve it, then come straight back here to finish signing up.</p>
+                  <form method="post" action="{{ blocker.connect_url }}" class="mt-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ blocker.return_to }}">
+                    <button type="submit" class="btn btn-primary btn-sm">{{ blocker.fix_label }}</button>
+                  </form>
+                  {% else %}
+                  <a href="{{ blocker.fix_url }}" class="link link-primary text-sm font-semibold">{{ blocker.fix_label }}</a>
+                  {% endif %}
+                </div>
+              </li>
+              {% endfor %}
+              <li class="flex items-start gap-3 text-base-content/50">
+                <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-base-200 text-sm font-semibold" aria-hidden="true">{{ signup_blockers|length|add:1 }}</span>
+                <p class="pt-0.5">Your signup details</p>
+              </li>
+            </ol>
             <div class="modal-action">
               <button type="button" class="btn" onclick="this.closest('dialog').close()">Close</button>
             </div>
             {% else %}
+            {% if event.require_zauth_signup %}
+            {# The requirement is met (or this would be a blocker): say so, as the step already done. #}
+            <p class="mb-4 flex items-center gap-2 text-sm text-success">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+              </svg>
+              Zwift account linked{% if request.user.zwid %} &middot; ID {{ request.user.zwid }}{% endif %}
+            </p>
+            {% endif %}
             {% if event.signup_instructions %}
             <div class="prose prose-sm max-w-none mb-4">{{ event.signup_instructions|render_markdown }}</div>
             {% endif %}

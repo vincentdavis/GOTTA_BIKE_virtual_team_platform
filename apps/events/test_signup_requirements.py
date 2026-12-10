@@ -284,6 +284,7 @@ def test_an_invite_link_shows_what_to_fix_instead_of_join(client, user_model):
 
     assert "Before you can join" in body
     assert f'href="{reverse("accounts:profile")}"' in body
+    assert "Come back to this link" in body
     assert "Join Squad" not in body
 
 
@@ -438,3 +439,146 @@ def test_the_event_form_offers_both_settings_with_their_defaults(client, event_a
     assert "checked" not in race_box
     assert "Require a complete profile to sign up" in body
     assert "Require Race Verified status to sign up" in body
+
+
+# --- a linked Zwift account (Zwift OAuth) ---------------------------------------------------
+
+
+def _legacy(user):
+    """Swap a rider's Zwift verification for a grandfathered legacy one.
+
+    With the site-wide ``ZAUTH_VERIFICATION_REQUIRED`` switch off (the default) the profile
+    stays complete, so the only thing missing is the Zwift OAuth link itself.
+
+    Args:
+        user: A rider with a complete profile.
+
+    Returns:
+        The rider.
+
+    """
+    user.zwid_verification_method = "legacy"
+    user.save(update_fields=["zwid_verification_method"])
+    return user
+
+
+@pytest.mark.django_db
+def test_new_events_do_not_require_a_linked_zwift_account():
+    assert _event().require_zauth_signup is False
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("method", "expected"), [("zauth", []), ("legacy", ["zauth"]), ("admin", ["zauth"])])
+def test_only_a_zwift_oauth_link_meets_it(user_model, complete_profile, method, expected):
+    """Legacy and admin verifications don't count, even with the site-wide cutover switch off."""
+    event = _event(require_zauth_signup=True)
+    rider = _rider(user_model, "ana", complete_profile=complete_profile)
+    rider.zwid_verification_method = method
+    rider.save(update_fields=["zwid_verification_method"])
+
+    assert rider.is_profile_complete
+    assert signup_blockers(event, rider) == expected
+
+
+@pytest.mark.django_db
+def test_linking_zwift_comes_first(user_model):
+    """Linking can also complete the profile, so it is the first thing asked for."""
+    event = _event(require_zauth_signup=True, require_race_verified_signup=True)
+    rider = _rider(user_model, "ana", complete=False)
+
+    assert signup_blockers(event, rider) == ["zauth", "profile", "race_verified"]
+
+
+@pytest.mark.django_db
+def test_an_unlinked_rider_cannot_sign_up(client, user_model, complete_profile):
+    event = _event(require_zauth_signup=True)
+    rider = _legacy(_rider(user_model, "ana", complete_profile=complete_profile))
+    client.force_login(rider)
+
+    response = client.post(reverse("events:event_signup", args=[event.pk]), follow=True)
+
+    assert not EventSignup.objects.filter(event=event, user=rider).exists()
+    assert "this event requires a linked Zwift account" in _messages(response)[0]
+
+
+@pytest.mark.django_db
+def test_the_dialog_offers_link_zwift_and_comes_back_to_itself(client, user_model, complete_profile):
+    """Step 1 posts to Zwift with this page, dialog open, as where to return; step 2 is the form."""
+    event = _event(require_zauth_signup=True)
+    client.force_login(_legacy(_rider(user_model, "ana", complete_profile=complete_profile)))
+
+    dialog = _signup_dialog(client.get(reverse("events:event_detail", args=[event.pk])))
+
+    assert "Before you can sign up" in dialog
+    assert "A linked Zwift account" in dialog
+    assert f'action="{reverse("zwift:zauth_connect")}"' in dialog
+    assert f'name="next" value="{reverse("events:event_detail", args=[event.pk])}?signup=1"' in dialog
+    assert "Your signup details" in dialog
+    assert reverse("events:event_signup", args=[event.pk]) not in dialog
+
+
+@pytest.mark.django_db
+def test_a_linked_rider_sees_the_step_done_and_gets_the_form(client, user_model, complete_profile):
+    event = _event(require_zauth_signup=True)
+    rider = _rider(user_model, "ana", complete_profile=complete_profile)
+    client.force_login(rider)
+
+    dialog = _signup_dialog(client.get(reverse("events:event_detail", args=[event.pk])))
+
+    assert "Zwift account linked" in dialog
+    assert f"ID {rider.zwid}" in dialog
+    assert f'action="{reverse("events:event_signup", args=[event.pk])}"' in dialog
+    assert reverse("zwift:zauth_connect") not in dialog
+
+
+@pytest.mark.django_db
+def test_events_that_do_not_ask_for_it_say_nothing_about_zwift(client, user_model, complete_profile):
+    event = _event()
+    client.force_login(_rider(user_model, "ana", complete_profile=complete_profile))
+
+    dialog = _signup_dialog(client.get(reverse("events:event_detail", args=[event.pk])))
+
+    assert "Zwift account linked" not in dialog
+
+
+@pytest.mark.django_db
+def test_the_invite_page_offers_link_zwift_and_comes_back_to_the_invite(client, user_model, complete_profile):
+    squad = _squad(_event(require_zauth_signup=True))
+    client.force_login(_legacy(_rider(user_model, "ana", complete_profile=complete_profile)))
+    invite_url = reverse("events:squad_invite", args=[squad.invite_token])
+
+    body = client.get(invite_url).content.decode()
+
+    assert "Before you can join" in body
+    assert f'action="{reverse("zwift:zauth_connect")}"' in body
+    assert f'name="next" value="{invite_url}"' in body
+    assert "Join Squad" not in body
+    assert "Come back to this link" not in body
+
+
+@pytest.mark.django_db
+def test_a_captain_cannot_add_an_unlinked_rider(client, app_admin, user_model, complete_profile):
+    event = _event(require_zauth_signup=True)
+    linked = _rider(user_model, "linked", complete_profile=complete_profile)
+    unlinked = _legacy(_rider(user_model, "unlinked", complete_profile=complete_profile))
+    client.force_login(app_admin)
+
+    response = client.post(
+        reverse("events:add_members", args=[event.pk]), {"user_ids": [linked.pk, unlinked.pk]}, follow=True
+    )
+
+    assert list(EventSignup.objects.filter(event=event).values_list("user__username", flat=True)) == ["linked"]
+    assert _messages(response)[1] == (
+        "Not added -- the event's signup requirements aren't met: Unlinked Rider (Zwift not linked)."
+    )
+
+
+@pytest.mark.django_db
+def test_the_event_form_offers_the_zwift_link_setting_off_by_default(client, event_admin):
+    client.force_login(event_admin)
+
+    body = client.get(reverse("events:event_create")).content.decode()
+
+    zauth_box = re.search(r'<input[^>]*name="require_zauth_signup"[^>]*>', body).group(0)
+    assert "checked" not in zauth_box
+    assert "Require a linked Zwift account to sign up" in body

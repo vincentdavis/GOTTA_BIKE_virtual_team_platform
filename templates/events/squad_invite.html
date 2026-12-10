@@ -35,10 +35,25 @@
           <p class="text-sm">{{ event.title }} requires:</p>
           <ul class="list-disc list-inside text-sm mt-1 space-y-1">
             {% for blocker in signup_blockers %}
+            {% if blocker.connect_url %}
+            {# A POST that goes to Zwift and comes back to this invite, where Join Squad is then offered. #}
+            <li>
+              {{ blocker.needs|capfirst }} &mdash;
+              <form method="post" action="{{ blocker.connect_url }}" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ blocker.return_to }}">
+                <button type="submit" class="link font-semibold">{{ blocker.fix_label }}</button>
+              </form>
+              <span class="text-base-content/70">(you&rsquo;ll come straight back here)</span>
+            </li>
+            {% else %}
             <li>{{ blocker.needs|capfirst }} &mdash; <a href="{{ blocker.fix_url }}" class="link font-semibold">{{ blocker.fix_label }}</a></li>
+            {% endif %}
             {% endfor %}
           </ul>
+          {% if signup_blockers_leave_the_page %}
           <p class="text-sm mt-2">Come back to this link once that&rsquo;s done.</p>
+          {% endif %}
         </div>
       </div>
       {% else %}

@@ -235,6 +235,7 @@ class EventForm(forms.ModelForm):
             "squad_tags",
             "require_complete_profile_signup",
             "require_race_verified_signup",
+            "require_zauth_signup",
             "require_race_verified_availability",
             "grid_default_max_races_question",
             "grid_enforce_max_races_question",
@@ -325,6 +326,9 @@ class EventForm(forms.ModelForm):
                 attrs={"class": "checkbox"},
             ),
             "require_race_verified_signup": forms.CheckboxInput(
+                attrs={"class": "checkbox"},
+            ),
+            "require_zauth_signup": forms.CheckboxInput(
                 attrs={"class": "checkbox"},
             ),
         }
