@@ -171,23 +171,56 @@
          data-tags="{% for tag in squad.tag_list %}|{{ tag|lower }}{% endfor %}{% if squad.tag_list %}|{% endif %}"
          data-search="{{ squad.name|lower }} {% for c in squad.captains.all %}{{ c.get_full_name|lower }} {% endfor %}{% for c in squad.vice_captains.all %}{{ c.get_full_name|lower }} {% endfor %}">
       <div class="card-body p-4">
-        {# Header: name + action buttons #}
-        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+        {# Header: name + the squad's gear menu #}
+        <div class="flex items-start justify-between gap-2 mb-1">
           <div class="flex flex-wrap items-center gap-2 min-w-0">
             <h3 class="card-title text-base">{{ squad.name }}</h3>
             {% include "events/_squad_tag_badges.html" with tags=squad.tag_list labelled=True %}
           </div>
-          <div class="flex gap-1">
+          {% comment %}
+            Edit, the invite link and Delete live behind one gear, so the card leads with the
+            squad rather than with buttons. The forms sit outside the menu and the items
+            point at them with form=, so each item gets the menu's own row styling.
+            Edit and the invite link follow squad.can_manage (captains included); Delete
+            stays with whoever manages every squad.
+          {% endcomment %}
+          {% if squad.can_manage or can_manage_all %}
+          <div class="dropdown dropdown-end shrink-0">
+            <div tabindex="0" role="button" class="btn btn-ghost btn-sm btn-square"
+                 aria-label="Options for squad {{ squad.name }}" title="Squad options">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clip-rule="evenodd"/></svg>
+            </div>
+            <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box shadow-lg z-20 w-52 p-2">
+              {% if squad.can_manage %}
+              <li><a href="{% url 'events:squad_edit' event.pk squad.pk %}">Edit squad</a></li>
+              {% if squad.invite_token %}
+              <li>
+                <button type="button" onclick="copySquadInvite(this)"
+                        data-invite-url="{{ request.scheme }}://{{ request.get_host }}{% url 'events:squad_invite' squad.invite_token %}">Copy invite link</button>
+              </li>
+              <li><button type="submit" form="squad-invite-{{ squad.pk }}">Reset invite link</button></li>
+              {% else %}
+              <li><button type="submit" form="squad-invite-{{ squad.pk }}">Create invite link</button></li>
+              {% endif %}
+              {% endif %}
+              {% if can_manage_all %}
+              <li class="{% if squad.can_manage %}mt-1 border-t border-base-300 pt-1{% endif %}"><button type="submit" form="squad-delete-{{ squad.pk }}" class="text-error">Delete squad</button></li>
+              {% endif %}
+            </ul>
             {% if squad.can_manage %}
-            <a href="{% url 'events:squad_edit' event.pk squad.pk %}" class="btn btn-primary btn-sm">Edit</a>
+            <form id="squad-invite-{{ squad.pk }}" method="post" action="{% url 'events:squad_regenerate_token' event.pk squad.pk %}"
+                  {% if squad.invite_token %}onsubmit="return confirm('Reset the invite link for &quot;{{ squad.name|escapejs }}&quot;? The current link will stop working.')"{% endif %}>
+              {% csrf_token %}
+            </form>
             {% endif %}
             {% if can_manage_all %}
-            <form method="post" action="{% url 'events:squad_delete' event.pk squad.pk %}" onsubmit="return confirm('Delete squad &quot;{{ squad.name }}&quot;?')">
+            <form id="squad-delete-{{ squad.pk }}" method="post" action="{% url 'events:squad_delete' event.pk squad.pk %}"
+                  onsubmit="return confirm('Delete squad &quot;{{ squad.name|escapejs }}&quot;?')">
               {% csrf_token %}
-              <button type="submit" class="btn btn-error btn-outline btn-sm">Delete</button>
             </form>
             {% endif %}
           </div>
+          {% endif %}
         </div>
 
         {# Subtitle badges #}
@@ -427,30 +460,6 @@
         </div>
         {% endif %}
 
-        {# Invite Link section #}
-        {% if squad.can_manage %}
-        <div class="card bg-base-300 p-3 mb-2">
-          <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50 mb-2">Squad Invite Link</p>
-          {% if squad.invite_token %}
-          <div class="flex items-center gap-2">
-            <input type="text" readonly value="{{ request.scheme }}://{{ request.get_host }}{% url 'events:squad_invite' squad.invite_token %}" class="input input-bordered input-sm flex-1 font-mono text-xs" id="invite-url-{{ squad.pk }}">
-            <button type="button" class="btn btn-outline btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('invite-url-{{ squad.pk }}').value).then(()=>{this.textContent='Copied!';setTimeout(()=>{this.textContent='Copy'},1500)})">Copy</button>
-          </div>
-          <div class="mt-2">
-            <form method="post" action="{% url 'events:squad_regenerate_token' event.pk squad.pk %}" onsubmit="return confirm('Regenerate invite link? The current link will stop working.')">
-              {% csrf_token %}
-              <button type="submit" class="btn btn-warning btn-outline btn-xs">Regenerate Link</button>
-            </form>
-          </div>
-          {% else %}
-          <form method="post" action="{% url 'events:squad_regenerate_token' event.pk squad.pk %}">
-            {% csrf_token %}
-            <button type="submit" class="btn btn-primary btn-sm">Generate Invite Link</button>
-          </form>
-          {% endif %}
-        </div>
-        {% endif %}
-
         {# Availability section #}
         <div class="card bg-base-300 p-3 mb-2">
           {# flex-wrap: at 320px with the largest text size the caption and the button cannot share a line, and .btn does not shrink -- without it the card pushes the page sideways. #}
@@ -613,7 +622,7 @@
             <div><dt class="font-medium inline">Women's Zwift category min / max</dt> &mdash; <dd class="inline">The same range applied to women's categories, with its own enforce boxes.</dd></div>
             <div><dt class="font-medium inline">Zwift Racing category min / max</dt> &mdash; <dd class="inline">The same idea using ZwiftRacing categories, with its own enforce boxes.</dd></div>
             <div><dt class="font-medium inline">Squad link</dt> &mdash; <dd class="inline">An optional external page for the squad.</dd></div>
-            <div><dt class="font-medium inline">Invite link</dt> &mdash; <dd class="inline">A shareable link that lets riders add themselves to this squad. Generate or regenerate it on the squad card.</dd></div>
+            <div><dt class="font-medium inline">Invite link</dt> &mdash; <dd class="inline">A shareable link that lets riders add themselves to this squad. Create, copy or reset it from the gear menu on the squad card.</dd></div>
             <div><dt class="font-medium inline">Captain notifications</dt> &mdash; <dd class="inline">DM the captain and vice-captain when a squad member's verification record changes.</dd></div>
           </dl>
         </section>
@@ -641,6 +650,19 @@
 
 {% block extra_js %}
 <script>
+  // The gear menu's "Copy invite link". Falls back to a prompt to copy it from
+  // when the clipboard is unavailable (an http page, or a browser that refuses).
+  function copySquadInvite(button) {
+    var url = button.dataset.inviteUrl;
+    var label = button.textContent;
+    var fallback = function () { window.prompt("Copy the invite link:", url); };
+    if (!navigator.clipboard || !window.isSecureContext) { fallback(); return; }
+    navigator.clipboard.writeText(url).then(function () {
+      button.textContent = "Copied!";
+      setTimeout(function () { button.textContent = label; }, 1500);
+    }, fallback);
+  }
+
   function filterSquads() {
     var searchEl = document.getElementById("squad-search");
     var q = (searchEl ? searchEl.value : "").trim().toLowerCase();
