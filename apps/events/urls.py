@@ -76,6 +76,7 @@ from apps.events.views import (
     squad_create_view,
     squad_delete_view,
     squad_edit_view,
+    squad_grant_roles_view,
     squad_invite_view,
     squad_manage_view,
     squad_regenerate_token_view,
@@ -183,6 +184,11 @@ urlpatterns = [
         "<int:event_pk>/squads/<int:squad_pk>/regenerate-token/",
         squad_regenerate_token_view,
         name="squad_regenerate_token",
+    ),
+    path(
+        "<int:event_pk>/squads/<int:squad_pk>/grant-roles/",
+        squad_grant_roles_view,
+        name="squad_grant_roles",
     ),
     path(
         "<int:event_pk>/squads/<int:squad_pk>/availability/stages/",

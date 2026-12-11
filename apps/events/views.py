@@ -55,6 +55,7 @@ from apps.events import (
     series,
     signup_export,
     signup_status,
+    squad_access,
 )
 from apps.events.answer_facets import answers_payload, build_facets, panel_starts_open
 from apps.events.availability_schedules import grid_from_template
@@ -2398,6 +2399,10 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
         # per-squad, so only the cheap comparison repeats per squad.
         _mark_eligibility(s, s.available_signups, rider_categories)
         s.available_groups = _group_available_signups(s.available_signups, squad_names_by_user)
+
+    # Each card's Discord access box: who is missing a role the squad gives, and who holds
+    # one without belonging. Read from the roles the bot reported, so no Discord calls.
+    squad_access.annotate(squads, squad_members_data, role_names=role_names, public_channel_ids=public_channel_ids)
 
     # Filter options — only the values actually in use by this event's squads.
     squad_timezones = sorted({s.squad_timezone for s in squads if s.squad_timezone})
@@ -7690,6 +7695,77 @@ def squad_regenerate_token_view(request: HttpRequest, event_pk: int, squad_pk: i
     )
     messages.success(request, f"Invite link for {squad.name} has been generated.")
     return redirect("events:squad_manage", event_pk=event_pk)
+
+
+@login_required
+@require_POST
+def squad_grant_roles_view(request: HttpRequest, event_pk: int, squad_pk: int) -> HttpResponse:
+    """Give a squad's riders the Discord roles the card's access check found missing.
+
+    The squad role and region role to riders on the roster, the captain role to its
+    captains and vice captains -- what joining or being made captain would have given
+    them. It only adds: a rider holding a role they shouldn't is left for a person to
+    sort out, since some are there on purpose. Riders who have left the Discord server
+    are skipped, as there is no one to give the role to.
+
+    Allowed for whoever can add riders to this squad.
+
+    Args:
+        request: The HTTP request.
+        event_pk: The event primary key.
+        squad_pk: The squad primary key.
+
+    Returns:
+        Redirect back to the squad's card on Manage Squads.
+
+    """
+    squad = get_object_or_404(
+        Squad.objects.prefetch_related("captains", "vice_captains"), pk=squad_pk, event_id=event_pk
+    )
+    if not _can_manage_squad_availability(request.user, squad):
+        logfire.warning("Unauthorized squad role grant", squad_id=squad_pk, event_id=event_pk, user_id=request.user.id)
+        messages.error(request, "You don't have permission to manage this squad.")
+        return redirect("events:squad_manage", event_pk=event_pk)
+
+    from apps.team.models import DiscordRole
+
+    users = [
+        sm.user
+        for sm in SquadMember.objects.filter(squad=squad, status=SquadMember.Status.MEMBER).select_related("user")
+    ]
+    departed = signup_status.departed_user_ids(users)
+    members = {squad.pk: [{"user": user, "departed": user.pk in departed} for user in users]}
+    role_ids = [str(r) for r in (squad.team_discord_role, squad.region_role, squad.discord_captain_role) if r]
+    role_names = dict(DiscordRole.objects.filter(role_id__in=role_ids).values_list("role_id", "name"))
+    # Only this squad's grants are used, so the other squads' rosters are not needed here.
+    squad_access.annotate([squad], members, role_names=role_names, public_channel_ids=set())
+    grants = squad.access.grants if squad.access else []
+
+    failed = [
+        grant
+        for grant in grants
+        if _assign_discord_role(grant.user, grant.role_id, grant.role_name, admin_user_id=request.user.id) is False
+    ]
+    given = len(grants) - len(failed)
+    logfire.info(
+        "Squad roles granted from the access check",
+        squad_id=squad.pk,
+        event_id=event_pk,
+        given=given,
+        failed=len(failed),
+        admin_user_id=request.user.id,
+    )
+    if not grants:
+        messages.info(request, f"Everyone on {squad.name} already has their Discord roles.")
+    elif failed:
+        messages.warning(
+            request,
+            f"Gave {given} Discord role{'' if given == 1 else 's'} on {squad.name}; {len(failed)} could not be given. "
+            "The bot may lack permission to manage that role -- check its place in Discord's role list.",
+        )
+    else:
+        messages.success(request, f"Gave {given} Discord role{'' if given == 1 else 's'} on {squad.name}.")
+    return redirect(f"{reverse('events:squad_manage', args=[event_pk])}#squad-{squad.pk}")
 
 
 @require_GET

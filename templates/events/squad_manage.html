@@ -164,7 +164,7 @@
   </div>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="squad-grid">
     {% for squad in squads %}
-    <div class="card bg-base-200 shadow-md squad-card{% if squad.role_violations or squad.channel_warnings %} border-2 border-error{% endif %}"
+    <div id="squad-{{ squad.pk }}" class="card bg-base-200 shadow-md squad-card scroll-mt-24{% if squad.role_violations or squad.channel_warnings %} border-2 border-error{% endif %}"
          data-timezone="{{ squad.squad_timezone|default:'' }}"
          data-gender="{{ squad.gender|default:'' }}"
          {# Bar-wrapped and lowercased, so a filter matches a whole tag and never half of one. #}
@@ -300,6 +300,45 @@
           <span class="text-sm text-base-content/50">None enforced</span>
           {% endif %}
         </div>
+
+        {% if squad.access %}
+        {% comment %}
+          Discord access: does everyone on the squad hold the roles it gives, and nobody
+          else? Built by apps/events/squad_access.py from the roles the bot reported, so it
+          costs no Discord calls. Grant missing only adds roles; an extra holder is named
+          for a person to deal with, since some are there on purpose.
+        {% endcomment %}
+        <div class="card bg-base-300 p-3 mb-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <p class="text-xs font-semibold uppercase tracking-wide text-base-content/50">Discord access</p>
+            {% if squad.access.issues %}
+            <span class="badge badge-error badge-sm">{{ squad.access.issues }} to fix</span>
+            {% else %}
+            <span class="badge badge-success badge-sm">All correct</span>
+            {% endif %}
+          </div>
+          <div class="space-y-1">
+            {% for row in squad.access.rows %}
+            <div class="flex items-start justify-between gap-3">
+              <span class="text-base-content/70 text-sm shrink-0">{{ row.label }}</span>
+              <span class="text-sm text-right {% if row.ok is False %}text-error{% elif row.ok %}text-success{% else %}text-base-content/60{% endif %}">
+                {{ row.summary }}{% if row.ok %} <span aria-hidden="true">&#10003;</span>{% endif %}
+                {% if row.names %}<span class="block text-xs">{{ row.names }}</span>{% endif %}
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+          {% if squad.access.grants and squad.can_manage %}
+          {% with count=squad.access.grants|length %}
+          <form method="post" action="{% url 'events:squad_grant_roles' event.pk squad.pk %}" class="mt-2 flex justify-end"
+                onsubmit="return confirm('Give {{ count }} missing Discord role{{ count|pluralize }} on &quot;{{ squad.name|escapejs }}&quot;?')">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary btn-xs">Grant missing roles ({{ count }})</button>
+          </form>
+          {% endwith %}
+          {% endif %}
+        </div>
+        {% endif %}
 
         {# Stats section, just below Enforced Requirements: open by default, unlike Discord and Riders -- it is a summary, not reference detail. #}
         <details class="collapse collapse-arrow bg-base-300 mb-2" open>
@@ -631,6 +670,7 @@
           <h4 class="font-semibold mb-2">Good to know</h4>
           <ul class="list-disc list-inside text-sm space-y-1">
             <li>Category and gender limits are checked <span class="font-medium">when you add a rider</span>. Tightening a limit later doesn't remove riders who are already in the squad.</li>
+            <li><span class="font-medium">Discord access</span> on each card checks that every rider has the squad and region roles, that captains and vice captains have the captain role, and that nobody else holds the squad or captain role. It reads the roles the bot last reported, so a change made in Discord shows up once the bot sees it. <span class="font-medium">Grant missing roles</span> only adds roles; it never removes one, and it can't help riders who have left the Discord server.</li>
             <li>A squad's Discord role has to start with one of the event's role prefixes; the choices are filtered to match.</li>
             <li>The search box and the timezone filter combine, so you can narrow to one region and then search within it.</li>
             <li>Greyed-out items in the Actions menu are ones your roles don't cover &mdash; hover them to see what's required.</li>
