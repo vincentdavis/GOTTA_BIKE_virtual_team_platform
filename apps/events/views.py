@@ -56,6 +56,7 @@ from apps.events import (
     signup_export,
     signup_status,
     squad_access,
+    squad_roles,
 )
 from apps.events.answer_facets import answers_payload, build_facets, panel_starts_open
 from apps.events.availability_schedules import grid_from_template
@@ -184,7 +185,9 @@ def _can_manage_squad_availability(user: User, squad: Squad) -> bool:
     - Superusers
     - Users with the ``event_admin`` permission
     - The squad's captain or vice-captain
-    - Users holding the squad's Discord captain role
+    - Users holding the squad's Discord captain role, while no other squad of the event
+      uses that role (a shared captain role says "is a captain", not "captains this
+      squad" -- see ``squad_roles``)
     - Users holding the parent event's head captain Discord role
     - Users holding one of the parent event's regional/group coordinator roles
 
@@ -200,7 +203,7 @@ def _can_manage_squad_availability(user: User, squad: Squad) -> bool:
         return True
     if squad.captains.filter(pk=user.pk).exists() or squad.vice_captains.filter(pk=user.pk).exists():
         return True
-    if squad.discord_captain_role and user.has_discord_role(squad.discord_captain_role):
+    if squad_roles.captain_role_manages(user, squad):
         return True
     event = squad.event
     if event.head_captain_role_id and user.has_discord_role(event.head_captain_role_id):
@@ -213,7 +216,7 @@ def _can_view_squad_manage(user: User, event: Event) -> bool:
 
     Full squad managers (event admins, superusers, the event head captain) can
     view and act on every squad. In addition, any squad captain / vice-captain
-    (or holder of a squad's Discord captain role) in the event can open the
+    (or holder of a squad's own, unshared Discord captain role) in the event can open the
     page — but they can only edit, invite to, or manage availability for the
     squads they actually lead (gated per-squad by
     ``_can_manage_squad_availability``).
@@ -230,10 +233,9 @@ def _can_view_squad_manage(user: User, event: Event) -> bool:
         return True
     if event.squads.filter(Q(captains=user) | Q(vice_captains=user)).exists():
         return True
-    return any(
-        s.discord_captain_role and user.has_discord_role(s.discord_captain_role)
-        for s in event.squads.all()
-    )
+    squads = list(event.squads.all())
+    shared = squad_roles.shared_captain_roles(squads)
+    return any(squad_roles.captain_role_manages(user, s, shared) for s in squads)
 
 
 def _can_view_v_report(user: User, event: Event) -> bool:
@@ -554,7 +556,7 @@ def _apply_squad_leadership(
                     signup_status.clear_waiting(squad.event, user)
 
     for user in User.objects.filter(pk__in=was_leading - still_leading):
-        _unassign_discord_role(user, squad.discord_captain_role, admin_user_id=admin_user_id)
+        _unassign_role_unless_earned(user, squad.discord_captain_role, "captain", admin_user_id=admin_user_id)
 
     logfire.info(
         "Squad leadership updated from the squad form",
@@ -664,12 +666,42 @@ def _assign_region_role(user, squad, *, admin_user_id: int) -> bool | None:
     return _assign_discord_role(user, squad.region_role, role_name, admin_user_id=admin_user_id)
 
 
+def _unassign_role_unless_earned(user, role_id: int, kind: str, *, admin_user_id: int) -> bool | None:
+    """Remove a squad's Discord role from a rider, unless another squad still gives it to them.
+
+    A role can be shared: one captain role for every squad's captains, or next season's
+    squads set up on this season's roles. Taking it away because the rider left one squad
+    would cut them out of every other squad using it, so it stays while any squad of an
+    event that has not ended still gives it (``squad_roles.still_earns``). Call this
+    *after* the membership or captaincy has been removed.
+
+    Args:
+        user: The rider.
+        role_id: The Discord role id.
+        kind: "squad", "captain" or "region" -- which squad field the role came from.
+        admin_user_id: The admin performing the action.
+
+    Returns:
+        None if there is no role or it is still earned elsewhere, else the result of the
+        role removal.
+
+    """
+    if not role_id or not user.discord_id:
+        return None
+    if squad_roles.still_earns(user, role_id, kind):
+        logfire.info(
+            "Kept Discord role - rider still earns it from another squad",
+            user_id=user.id,
+            role_id=str(role_id),
+            kind=kind,
+            admin_user_id=admin_user_id,
+        )
+        return None
+    return _unassign_discord_role(user, role_id, admin_user_id=admin_user_id)
+
+
 def _unassign_region_role_if_unused(user, squad, *, admin_user_id: int) -> bool | None:
     """Remove a squad's region role from a rider who left it, unless still earned elsewhere.
-
-    Keeps the role when the rider is still a MEMBER of another squad (in any
-    event) that carries the same ``region_role``. Call this *after* the leaving
-    squad's membership row has been deleted so the check reflects the new state.
 
     Args:
         user: The User who left the squad.
@@ -677,32 +709,10 @@ def _unassign_region_role_if_unused(user, squad, *, admin_user_id: int) -> bool 
         admin_user_id: The admin performing the action.
 
     Returns:
-        None if there is no region role or it is still earned elsewhere, else
-        the result of the role removal.
+        See ``_unassign_role_unless_earned``.
 
     """
-    role_id = squad.region_role
-    if not role_id or not user.discord_id:
-        return None
-    still_earned = (
-        SquadMember.objects.filter(
-            user=user,
-            status=SquadMember.Status.MEMBER,
-            squad__region_role=role_id,
-        )
-        .exclude(squad=squad)
-        .exists()
-    )
-    if still_earned:
-        logfire.info(
-            "Kept Discord region role — rider still in another squad with it",
-            user_id=user.id,
-            role_id=str(role_id),
-            squad_id=squad.pk,
-            admin_user_id=admin_user_id,
-        )
-        return None
-    return _unassign_discord_role(user, role_id, admin_user_id=admin_user_id)
+    return _unassign_role_unless_earned(user, squad.region_role, "region", admin_user_id=admin_user_id)
 
 
 def _build_role_badges(user, event):
@@ -4099,9 +4109,8 @@ def squad_assign_view(request: HttpRequest, event_pk: int) -> HttpResponse:
                     user_id=signup.user_id,
                     admin_user_id=request.user.id,
                 )
-                _unassign_discord_role(signup.user, remove_squad.team_discord_role, admin_user_id=request.user.id)
-                _unassign_region_role_if_unused(signup.user, remove_squad, admin_user_id=request.user.id)
-                # If user was captain/VC, drop them from those roles and remove the captain Discord role
+                # If user was captain/VC, drop them from those first: leading a squad earns
+                # its roles, so the checks below must see them gone.
                 was_leader = (
                     remove_squad.captains.filter(pk=signup.user_id).exists()
                     or remove_squad.vice_captains.filter(pk=signup.user_id).exists()
@@ -4109,8 +4118,14 @@ def squad_assign_view(request: HttpRequest, event_pk: int) -> HttpResponse:
                 if was_leader:
                     remove_squad.captains.remove(signup.user_id)
                     remove_squad.vice_captains.remove(signup.user_id)
-                    _unassign_discord_role(
-                        signup.user, remove_squad.discord_captain_role, admin_user_id=request.user.id
+                # Each role stays if another squad (any event not yet over) still gives it.
+                _unassign_role_unless_earned(
+                    signup.user, remove_squad.team_discord_role, "squad", admin_user_id=request.user.id
+                )
+                _unassign_region_role_if_unused(signup.user, remove_squad, admin_user_id=request.user.id)
+                if was_leader:
+                    _unassign_role_unless_earned(
+                        signup.user, remove_squad.discord_captain_role, "captain", admin_user_id=request.user.id
                     )
                 if not is_htmx:
                     messages.success(request, f"{signup.user} removed from {remove_squad.name}.")
@@ -4129,18 +4144,28 @@ def squad_assign_view(request: HttpRequest, event_pk: int) -> HttpResponse:
                     user_id=signup.user_id,
                     admin_user_id=request.user.id,
                 )
+                # Captaincies go first, for every squad, so that the role checks below see the
+                # rider's whole new standing rather than a squad not yet processed.
+                led = []
                 for sm in user_squad_members:
                     sq = sm.squad
-                    _unassign_discord_role(signup.user, sq.team_discord_role, admin_user_id=request.user.id)
-                    _unassign_region_role_if_unused(signup.user, sq, admin_user_id=request.user.id)
-                    was_leader = (
+                    if (
                         sq.captains.filter(pk=signup.user_id).exists()
                         or sq.vice_captains.filter(pk=signup.user_id).exists()
-                    )
-                    if was_leader:
+                    ):
                         sq.captains.remove(signup.user_id)
                         sq.vice_captains.remove(signup.user_id)
-                        _unassign_discord_role(signup.user, sq.discord_captain_role, admin_user_id=request.user.id)
+                        led.append(sq)
+                for sm in user_squad_members:
+                    sq = sm.squad
+                    _unassign_role_unless_earned(
+                        signup.user, sq.team_discord_role, "squad", admin_user_id=request.user.id
+                    )
+                    _unassign_region_role_if_unused(signup.user, sq, admin_user_id=request.user.id)
+                for sq in led:
+                    _unassign_role_unless_earned(
+                        signup.user, sq.discord_captain_role, "captain", admin_user_id=request.user.id
+                    )
                 if not is_htmx:
                     messages.success(request, f"{signup.user} removed from all squads.")
             elif not is_htmx:
@@ -4377,7 +4402,9 @@ def squad_set_captain_view(request: HttpRequest, event_pk: int, squad_pk: int) -
                 user_id=target_user.id,
                 admin_user_id=request.user.id,
             )
-            _unassign_discord_role(target_user, squad.discord_captain_role, admin_user_id=request.user.id)
+            _unassign_role_unless_earned(
+                target_user, squad.discord_captain_role, "captain", admin_user_id=request.user.id
+            )
 
     if request.headers.get("HX-Request"):
         # Manage-squads page: re-render just this squad's self-contained roster panel
@@ -6897,6 +6924,12 @@ def _build_squad_role_audit(event: Event, role_names: dict[str, str]) -> list[di
     not see, which is the reason this exists. ``missing`` is a member without the role,
     who simply cannot see their own squad's channel.
 
+    A role can be shared -- one captain role for every squad's captains, or another
+    event's squads set up on the same roles -- so ``extra`` asks of every squad using the
+    role, not just this one: someone who earns it from any of them (``squad_roles``, plus
+    this event's own squads in case it has ended) is not drift. ``missing`` stays this
+    squad's own people.
+
     ``regional_coordinator_role`` is left out on purpose: coordinating is a job rather
     than a consequence of squad membership, so measuring it against the roster would
     report every coordinator as drift. Same reasoning the stragglers block uses.
@@ -6929,7 +6962,25 @@ def _build_squad_role_audit(event: Event, role_names: dict[str, str]) -> list[di
         DiscordRole.objects.filter(role_id__in=wanted - set(role_names)).values_list("role_id", "name")
     ) if wanted - set(role_names) else {}
 
-    def _cell(role_id: int, expected_ids: set[int], *, label: str) -> dict:
+    # Who earns each role from any squad using it: every event not yet over, plus this
+    # event's own squads (it may have ended, and its page should still read the same).
+    leaders_by_squad = {
+        squad.pk: {u.pk for u in squad.captains.all()} | {u.pk for u in squad.vice_captains.all()} for squad in squads
+    }
+    earned = {
+        kind: squad_roles.earners([getattr(sq, field) for sq in squads], kind)
+        for kind, field in squad_roles.ROLE_FIELDS.items()
+    }
+    for squad in squads:
+        members, leaders = members_by_squad.get(squad.pk, set()), leaders_by_squad[squad.pk]
+        if squad.team_discord_role:
+            earned["squad"][str(squad.team_discord_role)] |= members | leaders
+        if squad.discord_captain_role:
+            earned["captain"][str(squad.discord_captain_role)] |= leaders
+        if squad.region_role:
+            earned["region"][str(squad.region_role)] |= members
+
+    def _cell(role_id: int, expected_ids: set[int], *, label: str, kind: str) -> dict:
         """Build one role column for a squad.
 
         Returns:
@@ -6940,24 +6991,25 @@ def _build_squad_role_audit(event: Event, role_names: dict[str, str]) -> list[di
             return {"configured": False, "label": label}
         key = str(role_id)
         held_by = holders.get(key, [])
+        allowed = expected_ids | earned[kind].get(key, set())
         return {
             "configured": True,
             "label": label,
             "role_id": role_id,
             "name": role_names.get(key) or extra_names.get(key, ""),
             "holder_count": len(held_by),
-            "extra": _sorted_users([u for u in held_by if u.pk not in expected_ids]),
+            "extra": _sorted_users([u for u in held_by if u.pk not in allowed]),
             "missing_count": len(expected_ids - {u.pk for u in held_by}),
         }
 
     rows = []
     for squad in squads:
         member_ids = members_by_squad.get(squad.pk, set())
-        leader_ids = {u.pk for u in squad.captains.all()} | {u.pk for u in squad.vice_captains.all()}
+        leader_ids = leaders_by_squad[squad.pk]
         cells = [
-            _cell(squad.team_discord_role, member_ids, label="Squad role"),
-            _cell(squad.discord_captain_role, leader_ids, label="Captain role"),
-            _cell(squad.region_role, member_ids, label="Region role"),
+            _cell(squad.team_discord_role, member_ids, label="Squad role", kind="squad"),
+            _cell(squad.discord_captain_role, leader_ids, label="Captain role", kind="captain"),
+            _cell(squad.region_role, member_ids, label="Region role", kind="region"),
         ]
         rows.append({
             "squad": squad,
@@ -7012,8 +7064,19 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     # Squads that have a Discord role configured
     role_squads = list(event.squads.exclude(team_discord_role=0).exclude(team_discord_role__isnull=True))
 
-    # Squads that have a captain Discord role configured
-    captain_role_squads = list(event.squads.exclude(discord_captain_role=0).exclude(discord_captain_role__isnull=True))
+    # One column per captain role, not per squad: events often give every squad's captains
+    # the same role, and a column per squad would repeat it -- marking each captain as
+    # wrongly holding every other squad's "captain role". The column keeps its first
+    # squad, whose pk the toggle uses; any squad with that role toggles the same role.
+    with_captain_role = list(
+        event.squads.exclude(discord_captain_role=0).exclude(discord_captain_role__isnull=True).order_by("name")
+    )
+    shared_captain = squad_roles.shared_captain_roles(with_captain_role)
+    captain_role_squads = []
+    for s in with_captain_role:
+        if all(str(s.discord_captain_role) != str(c.discord_captain_role) for c in captain_role_squads):
+            s.captain_role_shared = str(s.discord_captain_role) in shared_captain
+            captain_role_squads.append(s)
 
     # Regional/Group Coordinator roles configured for this event (Role Setup page)
     coordinator_role_id_strs = [str(rid) for rid in (event.coordinator_role_ids or []) if str(rid) not in ("", "0")]
@@ -7061,7 +7124,7 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     for s in captain_role_squads:
         s.captain_role_name = role_names.get(str(s.discord_captain_role), "")
         role_info.append({
-            "label": f"{s.name} Captain",
+            "label": "Captains (shared)" if s.captain_role_shared else f"{s.name} Captain",
             "name": s.captain_role_name,
             "role_id": s.discord_captain_role,
         })
@@ -7078,10 +7141,23 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     for sm in SquadMember.objects.filter(squad__event=event, status=SquadMember.Status.MEMBER):
         squad_member_map.setdefault(sm.user_id, set()).add(sm.squad_id)
 
+    # Who should hold each role: anyone a squad using it gives it to -- this event's, and
+    # any other event's not yet over (``squad_roles``). A rider on another squad sharing
+    # the role is not "holding a role they should not", and removing it would cut them
+    # out of that squad.
+    should_hold_squad_role = squad_roles.earners([s.team_discord_role for s in role_squads], "squad")
+    should_hold_captain_role = squad_roles.earners([s.discord_captain_role for s in with_captain_role], "captain")
+    for sq in event.squads.prefetch_related("captains", "vice_captains"):
+        leaders = {u.pk for u in sq.captains.all()} | {u.pk for u in sq.vice_captains.all()}
+        if sq.team_discord_role:
+            members = {uid for uid, squad_ids in squad_member_map.items() if sq.pk in squad_ids}
+            should_hold_squad_role[str(sq.team_discord_role)] |= members | leaders
+        if sq.discord_captain_role:
+            should_hold_captain_role[str(sq.discord_captain_role)] |= leaders
+
     # Enrich each signup with per-squad role status
     for entry in enriched_signups:
         user = entry["user"]
-        user_squads = squad_member_map.get(user.pk, set())
         # has_role is looked up for non-members too. Hardcoding it False for them made
         # the page structurally unable to show the opposite kind of drift -- a rider
         # holding a squad's role while not in the squad rendered the same inert dash as
@@ -7089,15 +7165,17 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
         entry["squad_role_status"] = [
             {
                 "squad": squad,
-                "is_member": squad.pk in user_squads,
+                "should_hold": user.pk in should_hold_squad_role.get(str(squad.team_discord_role), set()),
                 "has_role": user.has_discord_role(squad.team_discord_role),
             }
             for squad in role_squads
         ]
+        # A captain role is measured against captaincy, not membership: riding in a squad
+        # does not make you its captain.
         entry["captain_role_status"] = [
             {
                 "squad": squad,
-                "is_member": squad.pk in user_squads,
+                "should_hold": user.pk in should_hold_captain_role.get(str(squad.discord_captain_role), set()),
                 "has_role": user.has_discord_role(squad.discord_captain_role),
             }
             for squad in captain_role_squads

@@ -31,7 +31,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from apps.accounts.decorators import team_member_required
 from apps.accounts.discord_service import send_discord_channel_message
 from apps.accounts.models import User
-from apps.events import rider_sort, rider_stats, series
+from apps.events import rider_sort, rider_stats, series, squad_roles
 from apps.events.calendar_utils import race_calendar_urls
 from apps.events.context_processors import PENDING_AVAILABILITY_CACHE_PREFIX
 from apps.events.forms import (
@@ -1480,8 +1480,8 @@ def series_board_view(request: HttpRequest, pk: int) -> HttpResponse:
 def _leads_squad(user: User, squad: Squad) -> bool:
     """Whether a user leads a squad, for the series board's "Select my squads".
 
-    Its captain or vice-captain, or a holder of its Discord captain role or its regional
-    coordinator role.
+    Its captain or vice-captain, a holder of its own (unshared) Discord captain role, or a
+    holder of its regional coordinator role.
 
     Args:
         user: The viewer.
@@ -1493,9 +1493,9 @@ def _leads_squad(user: User, squad: Squad) -> bool:
     """
     if any(leader.pk == user.pk for leader in [*squad.captains.all(), *squad.vice_captains.all()]):
         return True
-    return any(
-        role and user.has_discord_role(role) for role in (squad.discord_captain_role, squad.regional_coordinator_role)
-    )
+    if squad_roles.captain_role_manages(user, squad):
+        return True
+    return bool(squad.regional_coordinator_role and user.has_discord_role(squad.regional_coordinator_role))
 
 
 #: The most squads "Squads together" shows at once: each card is a squad's whole results grid,

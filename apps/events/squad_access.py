@@ -16,9 +16,10 @@ A rider who has left the team's Discord server is counted on their own: they hol
 roles and none can be given to them until they rejoin.
 
 Two kinds of extra holder are flagged, because both open something up: someone with the
-squad role who is not on the squad (or any other squad sharing that role) can read its
-channel, and someone with the captain role who leads none of the squads using it can
-manage the squad.
+squad role who is not on the squad can read its channel, and someone with the captain
+role who leads none of the squads using it holds a captain's role for nothing. A role
+can be shared, so "belongs" asks of every squad using it, in any event not yet over
+(``squad_roles``).
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from operator import or_
 from django.db.models import Q
 
 from apps.accounts.models import User
-from apps.events import signup_status
+from apps.events import signup_status, squad_roles
 
 # How many names a row spells out before it says "+N more".
 NAMES_SHOWN = 3
@@ -124,6 +125,12 @@ def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel
             may_hold_squad_role[role] |= leader_ids | {m["user"].pk for m in members_by_squad.get(squad.pk, [])}
         if squad.discord_captain_role:
             may_hold_captain_role[str(squad.discord_captain_role)] |= leader_ids
+
+    # And every squad of any other event not yet over that uses the same role: next
+    # season's event may be set up on this season's roles while this one is still running.
+    for kind, may_hold in (("squad", may_hold_squad_role), ("captain", may_hold_captain_role)):
+        for role, user_ids in squad_roles.earners(list(may_hold), kind).items():
+            may_hold[role] |= user_ids
 
     roles = set(may_hold_squad_role) | set(may_hold_captain_role)
     holders_by_role: dict[str, list[User]] = defaultdict(list)

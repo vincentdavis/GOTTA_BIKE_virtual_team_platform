@@ -8,7 +8,7 @@
   {# falsy -- so they keep the plain has/hasn't behaviour with no changes.        #}
   {% if has_role %}
   {% if not_member %}
-  <button aria-label="Remove the squad captain role" type="submit" class="tooltip cursor-pointer bg-transparent border-0 p-0" data-tip="Has the captain role but is not in the squad &mdash; click to remove">
+  <button aria-label="Remove the squad captain role" type="submit" class="tooltip cursor-pointer bg-transparent border-0 p-0" data-tip="Has the captain role but captains no squad using it &mdash; click to remove">
     <span class="text-warning text-xl">&#10003;</span>
   </button>
   {% else %}

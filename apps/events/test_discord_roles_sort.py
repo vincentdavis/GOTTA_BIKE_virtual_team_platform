@@ -141,7 +141,7 @@ def test_the_legend_covers_every_cell_state(client, event, superuser, user_model
     assert "Has the role" in legend
     assert "Missing the role" in legend
     assert "did not pick that region" in legend      # the faded cells
-    assert "Not in that squad" in legend             # the dash
+    assert "Not given it by any squad" in legend     # the dash
     # The symbols themselves, so the legend cannot drift from what the cells render.
     assert "&#10003;" in legend and "&#10007;" in legend
 
@@ -172,7 +172,7 @@ def test_a_role_held_without_membership_is_flagged_not_hidden(client, event, sup
 
     srs = resp.context["enriched_signups"][0]["squad_role_status"][0]
     assert srs["squad"].pk == alpha.pk
-    assert srs["is_member"] is False
+    assert srs["should_hold"] is False
     assert srs["has_role"] is True                            # looked up, not assumed
     assert "text-warning" in resp.content.decode()
 

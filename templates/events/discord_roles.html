@@ -151,11 +151,11 @@ details[open] .details-arrow { transform: rotate(90deg); }
         {% endif %}
         <span class="flex items-center gap-1">
           <span class="text-warning text-base leading-none">&#10003;</span>
-          Has a role they should not &mdash; not in that squad; click to remove
+          Has a role they should not &mdash; no squad using it gives it to them; click to remove
         </span>
         <span class="flex items-center gap-1">
           <span class="text-base-content/30 text-base leading-none">-</span>
-          Not in that squad, no role &mdash; nothing to do
+          Not given it by any squad, and doesn't have it &mdash; nothing to do
         </span>
       </div>
       <p class="text-xs text-base-content/60">
@@ -179,7 +179,8 @@ details[open] .details-arrow { transform: rotate(90deg); }
               <th data-sort="text" class="cursor-pointer hover:text-primary select-none text-center whitespace-nowrap">{{ squad.name }}</th>
               {% endfor %}
               {% for squad in captain_role_squads %}
-              <th data-sort="text" class="cursor-pointer hover:text-primary select-none text-center whitespace-nowrap">{{ squad.name }} Cpt</th>
+              {# A captain role every squad shares gets one column, named for the role. #}
+              <th data-sort="text" class="cursor-pointer hover:text-primary select-none text-center whitespace-nowrap"{% if squad.captain_role_shared %} title="Shared by every squad using it: its captains and vice captains should hold it"{% endif %}>{% if squad.captain_role_shared %}{% if squad.captain_role_name %}@{{ squad.captain_role_name }}{% else %}Captains{% endif %}{% else %}{{ squad.name }} Cpt{% endif %}</th>
               {% endfor %}
               {% for tz in timezone_roles %}
               <th data-sort="text" class="tz-col cursor-pointer hover:text-primary select-none text-center whitespace-nowrap" title="{% if tz.name %}@{{ tz.name }}{% else %}Role {{ tz.role_id }}{% endif %} &mdash; granted on signup to riders who pick {{ tz.option }}">{{ tz.option }}</th>
@@ -213,12 +214,12 @@ details[open] .details-arrow { transform: rotate(90deg); }
               {% endcomment %}
               {% for srs in entry.squad_role_status %}
               <td class="text-center">
-                {% include "events/_squad_role_cell.html" with event_pk=event.pk squad_pk=srs.squad.pk member_user_pk=entry.user.pk has_role=srs.has_role not_member=srs.is_member|yesno:",1" %}
+                {% include "events/_squad_role_cell.html" with event_pk=event.pk squad_pk=srs.squad.pk member_user_pk=entry.user.pk has_role=srs.has_role not_member=srs.should_hold|yesno:",1" %}
               </td>
               {% endfor %}
               {% for crs in entry.captain_role_status %}
               <td class="text-center">
-                {% include "events/_squad_captain_role_cell.html" with event_pk=event.pk squad_pk=crs.squad.pk member_user_pk=entry.user.pk has_role=crs.has_role not_member=crs.is_member|yesno:",1" %}
+                {% include "events/_squad_captain_role_cell.html" with event_pk=event.pk squad_pk=crs.squad.pk member_user_pk=entry.user.pk has_role=crs.has_role not_member=crs.should_hold|yesno:",1" %}
               </td>
               {% endfor %}
               {% for tzs in entry.timezone_role_status %}
