@@ -179,6 +179,7 @@ def login_help(request):
 
     """
     from apps.accounts import login_help as diagnosis_store
+    from apps.site_status.checks import public_sign_in_state
 
     diagnosis = diagnosis_store.read(request)
     # What the page explained, never who: the session holds no full id to log.
@@ -197,6 +198,8 @@ def login_help(request):
             "guild_name": config.GUILD_NAME or "the team",
             # Only an http(s) invite becomes a link -- the footer's rule too.
             "join_url": http_url(config.DISCORD_URL),
+            # Whether it is just them. One word only: this page is public.
+            "sign_in_state": public_sign_in_state(),
         },
     )
 

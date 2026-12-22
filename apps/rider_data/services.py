@@ -12,12 +12,30 @@ from django.utils.dateparse import parse_date, parse_datetime
 
 from apps.accounts.models import GuildMember, User
 from apps.rider_data.models import RiderProfile
+from gotta_bike_platform.change_counts import count_changed, snapshot
 
 # How long a ZwiftRacing club row may go untouched before we stop treating the rider as in the
 # club. The club sync rewrites every rider it lists on each run, so an untouched row means the
 # club stopped listing them -- the only departure signal that table has, since ZRRider.date_left
 # lost its writer. Generous next to the sync's daily cadence, so an outage does not evict anyone.
 _ZR_SEEN_DAYS = 30
+
+# What counts as a rider's profile changing: the numbers and categories a page shows, not the
+# document they came in, whose timestamps differ on every fetch.
+WATCHED_FIELDS = (
+    "ftp",
+    "zftp",
+    "weight_kg",
+    "height_cm",
+    "category_open",
+    "category_women",
+    "category_racing",
+    "velo",
+    "zwift_racing_score",
+    "zp_skill",
+    "compound_score",
+    "phenotype_value",
+)
 
 
 def _as_datetime(value: object) -> datetime | None:
@@ -166,10 +184,13 @@ def store_profiles(profiles: list[dict]) -> dict[str, int]:
         profiles: ProfileFull documents from the service.
 
     Returns:
-        Counts of rows ``created``, ``updated`` and documents ``skipped``.
+        Counts of rows ``created``, ``updated`` (rewritten, whatever was in them) and
+        ``changed`` (rewritten with different numbers), and documents ``skipped``.
 
     """
     created = updated = skipped = 0
+    zwids = [profile["zwid"] for profile in profiles if isinstance(profile.get("zwid"), int)]
+    before = snapshot(RiderProfile, WATCHED_FIELDS, zwids)
     zp_team_id = config.ZWIFTPOWER_TEAM_ID or 0
     for profile in profiles:
         row = to_row(profile, zp_team_id=zp_team_id)
@@ -181,8 +202,9 @@ def store_profiles(profiles: list[dict]) -> dict[str, int]:
         created += was_created
         updated += not was_created
 
-    logfire.info("Stored rider profiles", created=created, updated=updated, skipped=skipped)
-    return {"created": created, "updated": updated, "skipped": skipped}
+    changed = count_changed(before, snapshot(RiderProfile, WATCHED_FIELDS, zwids))
+    logfire.info("Stored rider profiles", created=created, updated=updated, changed=changed, skipped=skipped)
+    return {"created": created, "updated": updated, "changed": changed, "skipped": skipped}
 
 
 def mark_requested(zwids: list[int]) -> int:
@@ -206,6 +228,19 @@ def mark_requested(zwids: list[int]) -> int:
     if not zwids:
         return 0
     return RiderProfile.objects.filter(zwid__in=zwids).update(last_requested_at=timezone.now())
+
+
+def zwiftracing_club():
+    """Our own rows for the riders in the ZwiftRacing club, as far as the club sync can tell.
+
+    Returns:
+        A ``ZRRider`` queryset; ``_ZR_SEEN_DAYS`` explains the rule.
+
+    """
+    from apps.zwiftracing.models import ZRRider
+
+    seen_since = timezone.now() - timedelta(days=_ZR_SEEN_DAYS)
+    return ZRRider.objects.filter(date_left__isnull=True, zwid__gt=0, date_modified__gte=seen_since)
 
 
 def zwids_to_refresh() -> list[int]:
@@ -242,7 +277,6 @@ def zwids_to_refresh() -> list[int]:
 
     """
     from apps.zwiftpower.models import ZPTeamRiders
-    from apps.zwiftracing.models import ZRRider
 
     members = (
         User.objects.filter(zwid__isnull=False, zwid__gt=0)
@@ -250,11 +284,7 @@ def zwids_to_refresh() -> list[int]:
         .values_list("zwid", flat=True)
     )
     zp_team = ZPTeamRiders.objects.filter(date_left__isnull=True, zwid__gt=0).values_list("zwid", flat=True)
-    seen_since = timezone.now() - timedelta(days=_ZR_SEEN_DAYS)
-    zr_club = ZRRider.objects.filter(
-        date_left__isnull=True, zwid__gt=0, date_modified__gte=seen_since
-    ).values_list("zwid", flat=True)
-    return sorted({*members, *zp_team, *zr_club})
+    return sorted({*members, *zp_team, *zwiftracing_club().values_list("zwid", flat=True)})
 
 
 def last_successful_sync() -> datetime | None:

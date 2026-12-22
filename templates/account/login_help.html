@@ -119,6 +119,12 @@
     </p>
   {% endif %}
 
+  {% if sign_in_state == "failing" %}
+    <p><strong>Sign-in is failing for several people right now</strong>, so this may not be your account. Try again a little later.</p>
+  {% elif sign_in_state == "working" %}
+    <p class="text-sm text-base-content/70">Sign-in is working normally for other people.</p>
+  {% endif %}
+
   <a href="{% url 'account_login' %}" class="btn btn-primary w-full">Try again</a>
 </div>
 {% endblock %}

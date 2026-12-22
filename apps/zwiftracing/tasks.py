@@ -15,6 +15,25 @@ from django.utils import timezone
 
 from apps.zwiftracing.models import ZRRider
 from apps.zwiftracing.zr_client import get_club, get_rider
+from gotta_bike_platform.change_counts import count_changed, snapshot
+
+# What the status page counts as a rider's Zwift Racing numbers changing: their category and
+# ratings, and the power behind them. Race counts and dates are left out -- they move with every
+# race a rider enters, whether or not it changed where they stand.
+WATCHED_FIELDS = (
+    "race_current_category",
+    "race_current_rating",
+    "race_max30_rating",
+    "race_max90_rating",
+    "velo_race",
+    "velo_time_trial",
+    "zp_category",
+    "zp_ftp",
+    "power_cp",
+    "power_compound_score",
+    "phenotype_value",
+    "weight",
+)
 
 
 def _parse_decimal(value: float | str | None) -> Decimal | None:
@@ -290,6 +309,8 @@ def sync_zr_riders(from_id: int | None = None, attempt: int = 0) -> dict:
 
         created_count = 0
         updated_count = 0
+        page_zwids = [rider["riderId"] for rider in riders if rider.get("riderId")]
+        before = snapshot(ZRRider, WATCHED_FIELDS, page_zwids)
 
         for rider in riders:
             zwid = rider.get("riderId")
@@ -309,6 +330,8 @@ def sync_zr_riders(from_id: int | None = None, attempt: int = 0) -> dict:
             else:
                 updated_count += 1
 
+        changed_count = count_changed(before, snapshot(ZRRider, WATCHED_FIELDS, page_zwids))
+
         # Handle pagination - if we got 999 riders, there may be more
         if len(riders) >= 999:
             last_rider_id = riders[-1]["riderId"]
@@ -320,13 +343,17 @@ def sync_zr_riders(from_id: int | None = None, attempt: int = 0) -> dict:
                 "processed": len(riders),
                 "created": created_count,
                 "updated": updated_count,
+                "changed": changed_count,
                 "next_from_id": last_rider_id,
             }
 
-        logfire.info(f"ZR Riders sync complete: {created_count} created, {updated_count} updated")
+        logfire.info(
+            f"ZR Riders sync complete: {created_count} created, {updated_count} updated", changed=changed_count
+        )
         return {
             "status": "complete",
             "processed": len(riders),
             "created": created_count,
             "updated": updated_count,
+            "changed": changed_count,
         }

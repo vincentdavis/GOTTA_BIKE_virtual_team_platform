@@ -129,6 +129,15 @@
             </a>
         </li>
 
+        <li>
+            <a href="{% url 'site_status:status' %}" {% if request.resolver_match.namespace == 'site_status' %}class="menu-active" aria-current="page"{% endif %}>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12h4l3 8 4-16 3 8h4" />
+                </svg>
+                Status
+            </a>
+        </li>
+
         <!-- CMS Pages (dynamic) -->
         {% if cms_nav_pages %}
         <li class="menu-title mt-4">Pages</li>

@@ -225,3 +225,25 @@ def test_the_page_logs_what_it_explained_not_who(client, discord_login):
     assert kwargs["diagnosed"] is True
     assert kwargs["guild"] == "not_member"
     assert not any("rider" in str(value) for value in kwargs.values())
+
+
+@pytest.mark.django_db
+def test_each_ending_is_counted_for_the_status_page(client, discord_login, guild_id):
+    """Through the real callback, so a moved call site shows up here."""
+    from apps.site_status.models import SignInEvent
+
+    discord_login(client, DISCORD_ID, guild_ids=[111], verified=False)
+    discord_login(client, DISCORD_ID, guild_ids=[guild_id], verified=False)
+    discord_login(client, DISCORD_ID, guilds=httpx.ConnectError("down"))
+    BlockedDiscordId.objects.create(discord_id="700000000000006466")
+    discord_login(client, "700000000000006466")
+    assert "_auth_user_id" not in client.session
+    discord_login(client, DISCORD_ID)
+
+    # Oldest first. The blocked one is missing on purpose: the page is open to every member.
+    assert list(SignInEvent.objects.order_by("pk").values_list("outcome", flat=True)) == [
+        "not_member",
+        "email_unverified",
+        "failed",
+        "success",
+    ]

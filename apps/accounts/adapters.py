@@ -17,6 +17,7 @@ from django.urls import reverse
 from apps.accounts import login_help
 from apps.accounts.discord_service import sync_user_discord_roles
 from apps.accounts.membership import clear_departure
+from apps.site_status import sign_ins
 from gotta_bike_platform.log_utils import log_id
 
 if TYPE_CHECKING:
@@ -551,6 +552,9 @@ class DiscordSocialAccountAdapter(DefaultSocialAccountAdapter):
         email_verified = self._email_verified(sociallogin)
         if guild.status != login_help.GuildStatus.MEMBER or not email_verified:
             login_help.record_refusal(request, extra_data=extra_data, guild=guild, email_verified=email_verified)
+            # Connecting an account from the connections page runs these checks too, but is not a sign-in.
+            if sociallogin.state.get("process") != AuthProcess.CONNECT:
+                sign_ins.record_refusal(guild, email_verified=email_verified)
             raise ImmediateHttpResponse(redirect("login_help"))
         # A sign-in that passes leaves no earlier diagnosis behind for the next person.
         login_help.forget(request)
@@ -632,4 +636,5 @@ class DiscordSocialAccountAdapter(DefaultSocialAccountAdapter):
         else:
             problem = login_help.OAuthProblem.ERROR
         login_help.record_oauth_problem(request, problem, code=str(error or "unknown"))
+        sign_ins.record_oauth_problem(request, problem)
         raise ImmediateHttpResponse(redirect("login_help"))

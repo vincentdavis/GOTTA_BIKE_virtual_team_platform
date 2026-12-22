@@ -1,6 +1,7 @@
 """Background tasks for accounts app."""
 
 import time
+from datetime import timedelta
 
 import logfire
 from constance import config
@@ -61,7 +62,7 @@ def notify_rider_left_team(zwid: int, rider_name: str, source: str) -> dict:
 
 @task
 def clear_expired_sessions() -> dict:
-    """Delete expired rows from the session table.
+    """Delete expired rows from the session table, and old sign-in counts.
 
     Sessions are database-backed, and an expired row keeps ``_auth_user_id`` in its
     payload -- so it is personal data retained past its purpose. There is no security
@@ -71,8 +72,12 @@ def clear_expired_sessions() -> dict:
     Wraps Django's own ``clearsessions``, which knows how to ask the configured session
     backend to prune itself, rather than deleting from the table directly.
 
+    The status page's ``SignInEvent`` rows go in the same sweep once they are older than
+    ``SIGN_IN_EVENT_MAX_DAYS`` (0 disables).
+
     Returns:
-        Summary dict with status and the number of rows removed.
+        Summary dict with status and the number of rows removed: ``deleted`` sessions and
+        ``sign_in_events``.
 
     """
     from django.contrib.sessions.models import Session
@@ -84,8 +89,17 @@ def clear_expired_sessions() -> dict:
         # number is the only way to see the first run drain a backlog.
         expired = Session.objects.filter(expire_date__lt=dj_timezone.now()).count()
         call_command("clearsessions")
-        logfire.info("Expired sessions cleared", deleted=expired)
-        return {"status": "complete", "deleted": expired}
+
+        from apps.site_status.models import SignInEvent
+
+        sign_in_events = 0
+        max_days = int(config.SIGN_IN_EVENT_MAX_DAYS or 0)
+        if max_days > 0:
+            cutoff = dj_timezone.now() - timedelta(days=max_days)
+            sign_in_events, _ = SignInEvent.objects.filter(at__lt=cutoff).delete()
+
+        logfire.info("Expired sessions cleared", deleted=expired, sign_in_events=sign_in_events)
+        return {"status": "complete", "deleted": expired, "sign_in_events": sign_in_events}
 
 
 @task

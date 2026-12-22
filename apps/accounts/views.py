@@ -26,7 +26,7 @@ from apps.accounts.forms import ProfileForm
 from apps.accounts.models import BlockedDiscordId, User
 from apps.accounts.services import ZWIFT_LINK_KEY, delete_user_account
 from apps.rider_data.models import RiderProfile, member_gender
-from apps.rider_data.tasks import refresh_zwift_profile, request_profile_refresh
+from apps.rider_data.tasks import refresh_message, refresh_zwift_profile, request_profile_refresh
 from apps.team.context_processors import note_own_records_changed
 from apps.team.forms import RaceReadyRecordForm
 from apps.team.services import (
@@ -211,9 +211,6 @@ def _rider_profile_for(profile_user):
 RIDER_CARD_RECHECKS = 3
 RIDER_CARD_RECHECK_SECONDS = 45
 
-# What to call each zauth source in front of a rider.
-_SOURCE_LABELS = {"zwiftpower": "ZwiftPower", "zwiftracing": "ZwiftRacing"}
-
 
 def _rider_card_context(profile_user: User, *, check: int = 0, message: str = "", level: str = "") -> dict:
     """Build the context for one render of the rider data cards.
@@ -300,15 +297,7 @@ def refresh_rider_data(request: HttpRequest, user_id: int) -> HttpResponse:
         queued=outcome["queued"],
     )
 
-    if not outcome["reached"]:
-        message, level = "Could not reach the rider data service. Try again in a few minutes.", "error"
-    elif outcome["queued"]:
-        names = " and ".join(_SOURCE_LABELS[source] for source in sorted(outcome["queued"]))
-        message, level = f"Checking {names} for new data. This usually takes about a minute.", "info"
-    else:
-        # Every source was refreshed too recently upstream to check again. The pull still
-        # runs, so this is not a no-op -- our copy can be older than the service's.
-        message, level = "Both sources were checked very recently. Pulling the latest into this profile.", "info"
+    message, level = refresh_message(outcome)
 
     return render(
         request,

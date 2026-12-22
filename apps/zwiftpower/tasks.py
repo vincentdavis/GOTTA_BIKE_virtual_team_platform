@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from apps.zwiftpower.models import ZPEvent, ZPRiderResults, ZPTeamRiders
 from apps.zwiftpower.zp_client import ZPClient
+from gotta_bike_platform.change_counts import count_changed, snapshot
 
 
 def _clean_str(value: object) -> str:
@@ -86,7 +87,8 @@ def update_team_riders() -> dict:
     - Sets date_left for riders no longer on the team
 
     Returns:
-        dict with counts of created, updated, and left riders.
+        dict with counts of created, updated, changed and left riders. ``updated`` is every
+        rider already on the roster; ``changed`` is those whose tracked numbers moved.
 
     """
     with logfire.span("update_team_riders"):
@@ -103,6 +105,8 @@ def update_team_riders() -> dict:
 
         # Track which zwids are in the current roster
         current_zwids = set()
+        roster_zwids = [rider["zwid"] for rider in riders_data if rider.get("zwid")]
+        before = snapshot(ZPTeamRiders, ZPTeamRiders.TRACKED_FIELDS, roster_zwids)
 
         for rider in riders_data:
             zwid = rider.get("zwid")
@@ -158,6 +162,8 @@ def update_team_riders() -> dict:
             else:
                 updated_count += 1
 
+        changed_count = count_changed(before, snapshot(ZPTeamRiders, ZPTeamRiders.TRACKED_FIELDS, roster_zwids))
+
         # Mark riders who are no longer on the team
         left_riders = ZPTeamRiders.objects.filter(
             date_left__isnull=True,
@@ -181,12 +187,14 @@ def update_team_riders() -> dict:
             )
 
         logfire.info(
-            f"Team riders update complete: {created_count} created, {updated_count} updated, {left_count} left"
+            f"Team riders update complete: {created_count} created, {updated_count} updated, {left_count} left",
+            changed=changed_count,
         )
 
         return {
             "created": created_count,
             "updated": updated_count,
+            "changed": changed_count,
             "left": left_count,
         }
 

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% load status_tags %}
+{% comment %}
+  Every signed-in member can open this page (apps/site_status/views.py): counts, times and the
+  viewer's own data only. Each state is a word on a solid badge, never colour alone.
+{% endcomment %}
+
+{% block title %}Status - {{ config.TEAM_NAME }}{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="space-y-2">
+    <h1 class="text-2xl font-bold">Status</h1>
+    <p class="flex flex-wrap items-center gap-2">{% status_badge headline.state %}<span class="font-medium">{{ headline.text }}</span></p>
+    {% if note %}
+      <p class="wrap-anywhere"><span class="text-base-content/70">Note from the admins, {{ note.updated_at|ago }}:</span> {{ note.text|urlize }}</p>
+    {% endif %}
+  </div>
+
+  <section class="card bg-base-300 p-4" aria-labelledby="your-data-heading">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+      <h2 id="your-data-heading" class="font-semibold">Your rider data</h2>
+      {% if linked %}
+        {# Outside the part it replaces, so it keeps keyboard focus through the re-checks. #}
+        <button type="button" class="btn btn-sm btn-outline"
+                hx-post="{% url 'site_status:your_data' %}"
+                hx-target="#your-data"
+                hx-swap="outerHTML"
+                hx-sync="this:drop">Update mine</button>
+      {% endif %}
+    </div>
+    {% include "site_status/_your_data.html" %}
+    <div id="your-data-message" role="status" class="text-sm"></div>
+  </section>
+
+  <section class="card bg-base-200 p-4" aria-label="Each part of the site">
+    <ul role="list" class="divide-y divide-base-content/10">
+      {% for check in checks %}
+        <li class="grid gap-x-4 gap-y-1 py-4 first:pt-0 last:pb-0 sm:grid-cols-[7rem_minmax(0,1fr)_13rem]">
+          <div>{% status_badge check.state %}</div>
+          <div>
+            <h2 class="font-semibold">{{ check.name }}</h2>
+            {% for line in check.lines %}<p class="text-sm">{{ line }}</p>{% endfor %}
+          </div>
+          <div class="text-sm text-base-content/70 sm:text-right">
+            {% for line in check.aside %}<p>{{ line }}</p>{% endfor %}
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  {% if is_status_admin %}
+    <section class="card bg-base-200 p-4 space-y-3" aria-labelledby="status-admin-heading">
+      <h2 id="status-admin-heading" class="font-semibold">For admins</h2>
+      <p class="text-sm">
+        {{ failed_tasks }} background task{{ failed_tasks|pluralize }} failed in the last 24 hours.
+        <a href="{% url 'config_section_page' 'background_tasks' %}" class="link">See background tasks</a>
+      </p>
+      <form method="post" action="{% url 'site_status:save_note' %}" class="space-y-2">
+        {% csrf_token %}
+        <label for="status-note" class="text-sm font-medium">Note to members</label>
+        <div class="flex flex-wrap gap-2">
+          <input id="status-note" name="text" type="text" maxlength="{{ note_max_length }}" value="{{ note.text }}"
+                 class="input input-sm flex-1 min-w-48" aria-describedby="status-note-help">
+          <button type="submit" class="btn btn-sm btn-primary">Post note</button>
+        </div>
+        <p id="status-note-help" class="text-sm text-base-content/70">Shown at the top of this page with the time you posted it. Leave it empty to remove it.</p>
+      </form>
+    </section>
+  {% endif %}
+</div>
+{% endblock %}

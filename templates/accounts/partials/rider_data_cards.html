@@ -365,7 +365,8 @@
         <div class="flex flex-wrap items-center gap-2">
           {% if rider_profile.has_display_data %}
             <span class="text-xs text-base-content/70">
-              Rider data updated {{ rider_profile.fetched_at|date:"Y-m-d" }}{% if rider_profile.is_stale %} &middot; refresh pending{% endif %}
+              {# When each source was read, not when we copied it: the copy keeps running while the source is stuck. #}
+              {% for source, at in rider_profile.source_dates %}{{ source }} data from {{ at|date:"Y-m-d" }}{% if not forloop.last %} &middot; {% endif %}{% empty %}Rider data updated {{ rider_profile.fetched_at|date:"Y-m-d" }}{% endfor %}{% if rider_profile.is_stale %} &middot; refresh pending{% endif %}
             </span>
           {% endif %}
           <span class="tooltip tooltip-top"

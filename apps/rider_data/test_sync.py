@@ -89,7 +89,8 @@ def test_a_second_sync_updates_rather_than_duplicates():
     services.store_profiles([_doc()])
     result = services.store_profiles([_doc(identity={"name": "Ada Renamed"})])
 
-    assert result == {"created": 0, "updated": 1, "skipped": 0}
+    # A new name is a rewrite, not a change to their numbers.
+    assert result == {"created": 0, "updated": 1, "changed": 0, "skipped": 0}
     assert RiderProfile.objects.count() == 1
     assert RiderProfile.objects.get(zwid=1001).name == "Ada Renamed"
 

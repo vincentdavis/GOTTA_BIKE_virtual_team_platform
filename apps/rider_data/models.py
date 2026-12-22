@@ -20,11 +20,14 @@ away and re-fetched. Two consequences follow, and both are load-bearing:
 from typing import TYPE_CHECKING, NamedTuple
 
 from django.db import models
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from gotta_bike_platform.retention import RetentionPolicy
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from datetime import datetime
 
 
 def _number(value: object) -> float | None:
@@ -329,12 +332,47 @@ class RiderProfile(models.Model):
         from datetime import timedelta
 
         from constance import config
-        from django.utils import timezone
 
         max_age = config.RIDER_PROFILE_REFRESH_HOURS
         if not max_age or max_age <= 0:
             return False
         return timezone.now() - self.fetched_at > timedelta(hours=max_age)
+
+    def source_fetched_at(self, source: str) -> datetime | None:
+        """When zauth last read one source for this rider.
+
+        This, not ``fetched_at``, is the age of the numbers. ``fetched_at`` is when we copied
+        the document, and a copy of a ten-day-old document is as new as any other: that is how
+        an outage at zauth once showed as "updated today" on every profile.
+
+        Args:
+            source: "zwift_api", "zwiftpower" or "zwiftracing".
+
+        Returns:
+            The time, or None when zauth holds nothing from that source.
+
+        """
+        entry = self.sources.get(source) if isinstance(self.sources, dict) else None
+        raw = entry.get("fetched_at") if isinstance(entry, dict) else None
+        if not isinstance(raw, str):
+            return None
+        try:
+            at = parse_datetime(raw)
+        except ValueError:
+            return None
+        return timezone.make_aware(at) if at is not None and timezone.is_naive(at) else at
+
+    @property
+    def source_dates(self) -> list[tuple[str, datetime]]:
+        """The sources behind the numbers on the cards, with when each was last read.
+
+        Returns:
+            ``(name, time)`` for each one zauth holds, ZwiftPower first.
+
+        """
+        labels = (("ZwiftPower", "zwiftpower"), ("ZwiftRacing", "zwiftracing"))
+        found = ((label, self.source_fetched_at(source)) for label, source in labels)
+        return [(label, at) for label, at in found if at is not None]
 
     # ------------------------------------------------------------------
     # Payload accessors

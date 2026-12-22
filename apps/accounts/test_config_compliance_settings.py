@@ -27,11 +27,13 @@ MOVED_FROM_SITE_SETTINGS = (
 # than beside the operational knobs for how often the rider sync runs.
 MOVED_FROM_RIDER_DATA = ("RIDER_PROFILE_MAX_DAYS",)
 MOVED = MOVED_FROM_SITE_SETTINGS + MOVED_FROM_RIDER_DATA
+# Retention windows that were put here from the start.
+ADDED = ("SIGN_IN_EVENT_MAX_DAYS",)
 
 
-def test_the_compliance_fieldset_holds_exactly_the_moved_settings():
+def test_the_compliance_fieldset_holds_exactly_the_intended_settings():
     """Names the intended contents, so an unrelated key landing here is a deliberate edit."""
-    assert settings.CONSTANCE_CONFIG_FIELDSETS["Compliance"] == MOVED
+    assert settings.CONSTANCE_CONFIG_FIELDSETS["Compliance"] == MOVED + ADDED
 
 
 def test_the_moved_settings_left_their_old_fieldsets():
@@ -65,7 +67,7 @@ def test_the_compliance_page_renders_the_settings(admin_authed_client):
     assert response.status_code == 200
 
     body = response.content.decode()
-    for key in MOVED:
+    for key in MOVED + ADDED:
         assert key in body, f"{key} is not on the Compliance page"
 
 

@@ -342,3 +342,27 @@ def request_profile_refresh(zwid: int) -> dict:
     )
 
     return {"reached": outcome is not None, "statuses": statuses, "queued": queued}
+
+
+# What to call each zauth source in front of a rider.
+_SOURCE_LABELS = {"zwiftpower": "ZwiftPower", "zwiftracing": "ZwiftRacing"}
+
+
+def refresh_message(outcome: dict) -> tuple[str, str]:
+    """Say what ``request_profile_refresh`` did, for the rider who pressed Update.
+
+    Args:
+        outcome: Its return value.
+
+    Returns:
+        The message, and its level: "info", or "error" when nothing is in flight.
+
+    """
+    if not outcome["reached"]:
+        return "Could not reach the rider data service. Try again in a few minutes.", "error"
+    if outcome["queued"]:
+        names = " and ".join(_SOURCE_LABELS[source] for source in sorted(outcome["queued"]))
+        return f"Checking {names} for new data. This usually takes about a minute.", "info"
+    # Every source was refreshed too recently upstream to check again. The pull still runs, so
+    # this is not a no-op -- our copy can be older than the service's.
+    return "Both sources were checked very recently. Pulling the latest into this profile.", "info"

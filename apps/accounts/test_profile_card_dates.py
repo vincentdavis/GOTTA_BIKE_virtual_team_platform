@@ -55,7 +55,7 @@ def test_own_profile_cards_show_the_update_date(client, verified_rider, monkeypa
 
 @pytest.mark.django_db
 def test_public_profile_card_shows_the_update_date(client, verified_rider, team_member) -> None:
-    """One row, one date -- sourced from RiderProfile.fetched_at, not the ZP/ZR rows."""
+    """One row, one date -- RiderProfile.fetched_at while no source has a time of its own."""
     # Needs something the card actually displays: a row carrying only a name renders the
     # "not synced" state, since `name` is never shown on the card.
     RiderProfile.objects.create(
@@ -67,6 +67,25 @@ def test_public_profile_card_shows_the_update_date(client, verified_rider, team_
     body = client.get(reverse("accounts:public_profile", args=[verified_rider.pk])).content.decode()
 
     assert body.count(f"Rider data updated {_today()}") == 1
+
+
+@pytest.mark.django_db
+def test_the_card_dates_the_data_and_not_our_copy_of_it(client, verified_rider, team_member) -> None:
+    """Copied today from a source last read ten days ago is ten days old."""
+    RiderProfile.objects.create(
+        zwid=555, name="Alice Rider", category_open="B", ftp=250,
+        sources={
+            "zwiftpower": {"present": True, "fetched_at": "2026-12-21T22:16:00+00:00"},
+            "zwiftracing": {"present": True, "fetched_at": "2026-12-12T22:16:00+00:00"},
+        },
+        fetched_at=timezone.now(), last_requested_at=timezone.now(),
+    )
+    client.force_login(team_member)
+
+    body = client.get(reverse("accounts:public_profile", args=[verified_rider.pk])).content.decode()
+
+    assert "ZwiftPower data from 2026-12-21 &middot; ZwiftRacing data from 2026-12-12" in " ".join(body.split())
+    assert f"Rider data updated {_today()}" not in body
 
 
 @pytest.mark.django_db

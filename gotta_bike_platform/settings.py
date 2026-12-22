@@ -153,6 +153,7 @@ INSTALLED_APPS = [
     "apps.ladder_planner.apps.LadderPlannerConfig",
     "apps.zwift_data.apps.ZwiftDataConfig",
     "apps.rider_data.apps.RiderDataConfig",
+    "apps.site_status.apps.SiteStatusConfig",
     "django_tasks",
     "django_tasks_db",
 ]
@@ -1013,6 +1014,12 @@ CONSTANCE_CONFIG = {
         "Age at which page-visit rows are deleted outright (days). 0 disables.",
         int,
     ),
+    "SIGN_IN_EVENT_MAX_DAYS": (
+        30,
+        "Age at which the status page's sign-in counts are deleted (days). Each row is a time "
+        "and an outcome, never who. The page shows the last 24 hours. 0 disables.",
+        int,
+    ),
     "SCHEDULER_PURGE_STRAVA_ACTIVITIES_HOURS": (
         48,
         "Hours between sweeps of aged-out Strava club activities",
@@ -1300,6 +1307,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
         "ANALYTICS_ANONYMISE_DAYS",
         "ANALYTICS_DELETE_DAYS",
         "RIDER_PROFILE_MAX_DAYS",
+        "SIGN_IN_EVENT_MAX_DAYS",
     ),
 }
 

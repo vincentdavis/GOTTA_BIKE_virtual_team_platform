@@ -60,6 +60,7 @@ urlpatterns = [
     path("about/", about, name="about"),
     path("robots.txt", robots_txt, name="robots_txt"),
     path("healthz", healthz, name="healthz"),
+    path("status/", include("apps.site_status.urls")),
     path("admin/", admin.site.urls),
     path("api/analytics/", analytics_api.urls),
     path("api/dbot/", dbot_api.urls),

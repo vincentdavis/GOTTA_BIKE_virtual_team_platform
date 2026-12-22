@@ -332,7 +332,7 @@ TASK_REGISTRY: dict[str, dict[str, Any]] = {
     "clear_expired_sessions": {
         "task": clear_expired_sessions,
         "group": "local",
-        "description": "Delete expired session rows (they carry the user id)",
+        "description": "Delete expired session rows (they carry the user id) and old sign-in counts",
         "scheduled": True,
         "hours_setting": "SCHEDULER_CLEAR_SESSIONS_HOURS",
     },
