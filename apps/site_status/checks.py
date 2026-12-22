@@ -229,7 +229,7 @@ def source_ages() -> dict[str, datetime | None]:
     profiles = ours if ours is not None and ours.exists() else RiderProfile.objects.all()
 
     ages: dict[str, datetime | None] = {}
-    stamps: dict[str, list[datetime]] = {"zwiftpower": [], "zwiftracing": []}
+    stamps: dict[str, list[datetime]] = {"zwift_api": [], "zwiftpower": [], "zwiftracing": []}
     for profile in profiles.only("zwid", "sources").iterator(chunk_size=500):
         for source, found in stamps.items():
             at = profile.source_fetched_at(source)
@@ -239,6 +239,65 @@ def source_ages() -> dict[str, datetime | None]:
         found.sort()
         ages[source] = found[(len(found) - 1) // 2] if found else None
     return ages
+
+
+def _pages_state(source_age: datetime | None, copy_interval: timedelta) -> State:
+    """Judge numbers that reach the site through zauth and then the nightly copy.
+
+    Args:
+        source_age: When zauth last read the source, for a typical rider.
+        copy_interval: How often profiles are copied from zauth.
+
+    Returns:
+        The state.
+
+    """
+    return state_for(source_age, late_after=UPSTREAM_INTERVAL + copy_interval + GRACE)
+
+
+def _age_line(what: str, source_age: datetime, state: State) -> str:
+    """Say how old those numbers are, and what is normal when they are late.
+
+    Args:
+        what: Where or what the numbers are, plural: "Event and profile pages".
+        source_age: When zauth last read the source, for a typical rider.
+        state: What ``_pages_state`` made of it.
+
+    Returns:
+        The sentence.
+
+    """
+    if state == State.WORKING:
+        return f"{what}: numbers from {ago(source_age)}"
+    return (
+        f"{what} may be out of date: their numbers are from {ago(source_age)}, "
+        f"and normally arrive {every(UPSTREAM_INTERVAL)}"
+    )
+
+
+def _zwift_check(source_age: datetime | None, copy_interval: timedelta) -> Check:
+    """Count the members who linked Zwift and judge how fresh Zwift's own numbers are.
+
+    Zwift gives us these only for riders who linked their account, and only through zauth, so
+    unlike the other two there is no roster of our own beside them.
+
+    Args:
+        source_age: When zauth last read Zwift, for a typical linked rider.
+        copy_interval: How often profiles are copied from zauth.
+
+    Returns:
+        The check.
+
+    """
+    from apps.accounts.models import User
+    from apps.team.kits import zauth_verified_q
+
+    linked = User.objects.filter(zauth_verified_q(), is_active=True).count()
+    state = _pages_state(source_age, copy_interval)
+    lines = [f"{plural(linked, 'member')} with a linked Zwift account"]
+    if source_age is not None:
+        lines.append(_age_line("Racing scores, weights and zFTP", source_age, state))
+    return Check(name="Zwift", state=state, lines=lines)
 
 
 def _source_check(name: str, feed: Feed, source_age: datetime | None, copy_interval: timedelta, members: str) -> Check:
@@ -259,19 +318,13 @@ def _source_check(name: str, feed: Feed, source_age: datetime | None, copy_inter
         The check.
 
     """
-    pages = state_for(source_age, late_after=UPSTREAM_INTERVAL + copy_interval + GRACE)
+    pages = _pages_state(source_age, copy_interval)
     lines = [members]
     changed = feed.total("changed")
     if changed is not None:
         lines.append(f"{plural(changed, 'change')} to rider numbers in the last 24 hours")
     if source_age is not None:
-        if pages == State.WORKING:
-            lines.append(f"Event and profile pages: numbers from {ago(source_age)}")
-        else:
-            lines.append(
-                f"Event and profile pages may be out of date: their numbers are from {ago(source_age)}, "
-                f"and normally arrive {every(UPSTREAM_INTERVAL)}"
-            )
+        lines.append(_age_line("Event and profile pages", source_age, pages))
     if feed.state in (State.LATE, State.STOPPED):
         lines.append("The team roster may be out of date")
     # An empty side is no news about the other one.
@@ -457,6 +510,7 @@ def site_checks() -> list[Check]:
     ages = source_ages()
     checks = [
         sign_in_check(),
+        _zwift_check(ages["zwift_api"], profiles.interval),
         _zwiftpower_check(ages["zwiftpower"], profiles.interval),
         _zwiftracing_check(ages["zwiftracing"], profiles.interval),
         _profiles_check(profiles),

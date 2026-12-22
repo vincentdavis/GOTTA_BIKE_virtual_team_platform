@@ -163,6 +163,38 @@ def test_a_normal_nights_lag_is_not_late(run, hours, state):
     assert _check("Zwift Racing").state == state
 
 
+@pytest.mark.parametrize(
+    ("hours", "state", "line"),
+    [
+        (5, State.WORKING, "Racing scores, weights and zFTP: numbers from 5 hours ago"),
+        (60, State.LATE, "Racing scores, weights and zFTP may be out of date: their numbers are from 2 days ago"),
+        (240, State.STOPPED, "their numbers are from 10 days ago, and normally arrive daily"),
+    ],
+)
+def test_zwifts_own_numbers_are_judged_by_their_age(run, hours, state, line):
+    """The other two sources and the copy itself are all fine, and must not cover for it."""
+    _profile(zwift_api=hours, zwiftpower=5, zwiftracing=5)
+    run("sync_rider_profiles", {"fetched": 1, "changed": 0})
+
+    zwift = _check("Zwift")
+
+    assert zwift.state == state
+    assert line in _text(zwift)
+    assert _check("ZwiftPower").state == State.WORKING
+
+
+def test_the_zwift_line_counts_members_who_linked_their_account(linked, user):
+    """An older verification, or a rider nobody here is, is not a linked member."""
+    user.zwid, user.zwid_verified, user.zwid_verification_method = 556, True, "legacy"
+    user.save()
+    _profile(777, zwiftpower=5)
+
+    zwift = _check("Zwift")
+
+    assert zwift.lines == ["1 member with a linked Zwift account"]
+    assert zwift.state == State.UNKNOWN  # nobody's Zwift numbers held yet
+
+
 def test_one_fresh_rider_does_not_hide_the_rest():
     """Pressing Update moves one rider's time, and must not turn the page green."""
     _profile(1, zwiftracing=0.1)
