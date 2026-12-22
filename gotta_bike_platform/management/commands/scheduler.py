@@ -20,6 +20,7 @@ import logfire
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from django.core.management.base import BaseCommand
+from django.db import close_old_connections
 
 from gotta_bike_platform.task_registry import get_scheduled_tasks
 
@@ -52,6 +53,10 @@ def _anchor_for(minutes: float) -> datetime:
 def _enqueue_task(task_func: Any, job_id: str, kwargs: dict | None = None) -> None:
     """Enqueue a task via django-tasks.
 
+    Django re-checks a persistent database connection at the start of each web request, and
+    this process serves none. Without the check here, connections cut by a database restart
+    stay in APScheduler's threads and every job fails on them until the next deploy.
+
     Args:
         task_func: The ``@task``-decorated callable from the registry.
         job_id: Identifier for logging.
@@ -59,6 +64,7 @@ def _enqueue_task(task_func: Any, job_id: str, kwargs: dict | None = None) -> No
 
     """
     try:
+        close_old_connections()
         task_func.enqueue(**(kwargs or {}))
         logfire.info("Scheduler enqueued task", job_id=job_id)
     except Exception as e:

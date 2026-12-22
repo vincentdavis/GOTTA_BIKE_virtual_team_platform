@@ -28,13 +28,24 @@ uv run manage.py import_velo_weights --missing-only || echo "warning: vELO seed 
 #echo "Creating superuser if not exists..."
 #uv run manage.py ensuresuperuser
 
+# Run a background process for the life of the container, starting it again if it fails.
+# db_worker exits when the database is briefly unreachable, and nothing else brings it
+# back: the web server stays up and looks healthy while no tasks run. A clean
+# exit (status 0) is final.
+keep_running() {
+  until "$@"; do
+    echo "'$*' exited with status $?; starting it again in 5 seconds..."
+    sleep 5
+  done
+}
+
 # Start the background task worker
 echo "Starting background task worker..."
-uv run manage.py db_worker &
+keep_running uv run manage.py db_worker &
 
 # Start the scheduler (replaces external cron service)
 echo "Starting scheduler..."
-uv run manage.py scheduler &
+keep_running uv run manage.py scheduler &
 
 # Start the server with Granian.
 # Bound workers x blocking-threads: each blocking thread can hold one persistent DB
