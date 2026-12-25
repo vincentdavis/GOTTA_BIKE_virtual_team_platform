@@ -414,7 +414,7 @@ def get_team_links_magic_link(request: HttpRequest) -> dict:
         magic_link = MagicLink.create_for_user(user=user, redirect_url=redirect_url)
 
         # Build absolute URL
-        magic_link_url = request.build_absolute_uri(magic_link.get_absolute_url())
+        magic_link_url = _public_url(request, magic_link.get_absolute_url())
 
         return {
             "magic_link_url": magic_link_url,
@@ -456,7 +456,7 @@ def get_recent_videos(request: HttpRequest) -> dict:
             "published_at": video.published_at.isoformat() if video.published_at else None,
         })
 
-    team_feed_url = request.build_absolute_uri(reverse("team:team_feed"))
+    team_feed_url = _public_url(request, reverse("team:team_feed"))
 
     return {
         "videos": video_list,
@@ -1208,9 +1208,7 @@ def create_roster_filter(request: HttpRequest, payload: CreateRosterFilterReques
     )
 
     # Build absolute URL for the filtered roster
-    filter_url = request.build_absolute_uri(
-        reverse("team:filtered_roster", kwargs={"filter_id": roster_filter.id})
-    )
+    filter_url = _public_url(request, reverse("team:filtered_roster", kwargs={"filter_id": roster_filter.id}))
 
     logfire.info(
         "Roster filter created",
@@ -1254,9 +1252,7 @@ def create_membership_application(request: HttpRequest, payload: MembershipAppli
             status=existing.status,
         )
         # Build absolute URL for the application
-        application_url = request.build_absolute_uri(
-            reverse("team:application_public", kwargs={"pk": existing.id})
-        )
+        application_url = _public_url(request, reverse("team:application_public", kwargs={"pk": existing.id}))
         return {
             "id": str(existing.id),
             "discord_id": existing.discord_id,
@@ -1291,9 +1287,7 @@ def create_membership_application(request: HttpRequest, payload: MembershipAppli
     )
 
     # Build absolute URL for the application (public form for applicant)
-    application_url = request.build_absolute_uri(
-        reverse("team:application_public", kwargs={"pk": application.id})
-    )
+    application_url = _public_url(request, reverse("team:application_public", kwargs={"pk": application.id}))
 
     return {
         "id": str(application.id),
@@ -1323,9 +1317,7 @@ def get_membership_application(request: HttpRequest, discord_id: str) -> dict:
         application = MembershipApplication.objects.get(discord_id=discord_id)
 
         # Build absolute URL for the application
-        application_url = request.build_absolute_uri(
-            reverse("team:application_public", kwargs={"pk": application.id})
-        )
+        application_url = _public_url(request, reverse("team:application_public", kwargs={"pk": application.id}))
 
         return {
             "id": str(application.id),
@@ -1374,6 +1366,23 @@ def _public_site_url(request: HttpRequest) -> str:
             return f"https://{public}/"
         logfire.error("No public host in ALLOWED_HOSTS: a Discord link will use the private one", path=request.path)
     return request.build_absolute_uri("/")
+
+
+def _public_url(request: HttpRequest, path: str) -> str:
+    """Build a link people open from Discord.
+
+    Every link an endpoint here returns goes through this, never ``request.build_absolute_uri``:
+    see :func:`_public_site_url`.
+
+    Args:
+        request: The bot's request.
+        path: The page's path, starting with a slash.
+
+    Returns:
+        The full address.
+
+    """
+    return f"{_public_site_url(request).rstrip('/')}{path}"
 
 
 def _availability_user(request: HttpRequest) -> User | None:
