@@ -2177,6 +2177,7 @@ class AvailabilityResponse(models.Model):
         user: The responding member.
         available_cells: JSON list of cells the user marked as available.
         stage_answers: Series sheets only: the rider's answer to each stage.
+        checked_at: Series sheets only: when the rider last saved or confirmed their answers.
         created_at: When the response was created.
         updated_at: When the response was last modified.
 
@@ -2227,6 +2228,11 @@ class AvailabilityResponse(models.Model):
             '"for": "<start time answered for>"}}'
         ),
     )
+    checked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Series sheets only: when the rider last saved their answers, or confirmed them in Discord",
+    )
     created_at = models.DateTimeField(default=timezone.now, help_text="When the response was created")
     updated_at = models.DateTimeField(auto_now=True, help_text="When the response was last updated")
 
@@ -2246,6 +2252,59 @@ class AvailabilityResponse(models.Model):
 
         """
         return f"{self.user} - {self.grid}"
+
+
+class AvailabilityPost(models.Model):
+    """The latest ``/availability`` post for a series sheet, so it can be kept up to date.
+
+    One per sheet: a newer post takes the row over, and the older message loses its buttons.
+    See ``apps.events.availability_post``.
+
+    Attributes:
+        grid: The series sheet the post is about.
+        stage: The stage it asks about: the squad's next race when it was posted.
+        channel_id: The Discord channel it is in.
+        message_id: The Discord message.
+        site_url: The site's address, for the link on its button.
+        posted_at: When it was posted. A rider who has checked since gets a tick.
+
+    """
+
+    retention = RetentionPolicy.keep(
+        "One row per series sheet: where its latest Discord post is. No personal content."
+    )
+
+    grid = models.OneToOneField(
+        AvailabilityGrid,
+        on_delete=models.CASCADE,
+        related_name="discord_post",
+        help_text="The series sheet the post is about",
+    )
+    stage = models.ForeignKey(
+        SeriesStage,
+        on_delete=models.CASCADE,
+        related_name="discord_posts",
+        help_text="The stage the post asks about",
+    )
+    channel_id = models.BigIntegerField(help_text="Discord channel the post is in")
+    message_id = models.BigIntegerField(unique=True, help_text="Discord message ID of the post")
+    site_url = models.URLField(help_text="The site's address, for the link on the post's button")
+    posted_at = models.DateTimeField(help_text="When it was posted")
+
+    class Meta:
+        """Meta options for AvailabilityPost model."""
+
+        verbose_name = "Availability Post"
+        verbose_name_plural = "Availability Posts"
+
+    def __str__(self) -> str:
+        """Return the sheet and stage.
+
+        Returns:
+            String in format "Sheet - Stage".
+
+        """
+        return f"{self.grid} - {self.stage}"
 
 
 class AvailabilitySlotSelection(models.Model):

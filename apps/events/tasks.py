@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from apps.accounts.discord_service import send_discord_channel_message, send_discord_dm
 from apps.events import ds_service
+from apps.events.availability_post import refresh_post
 from apps.events.models import EventSignup, SlotDS
 from apps.rider_data.models import member_gender
 from apps.team.services import ZP_DIV_TO_CATEGORY
@@ -246,6 +247,22 @@ def enqueue_signup_notification(signup: EventSignup, *, request=None) -> None:
 
     if signup.user.discord_id:
         dm_signup_confirmation.enqueue(signup_id=signup.pk, my_events_url=my_events_url)
+
+
+@task
+def refresh_availability_post(grid_id: str) -> dict:
+    """Redraw a series sheet's ``/availability`` post in Discord after something on it changed.
+
+    Args:
+        grid_id: PK of the series sheet.
+
+    Returns:
+        Dict with ``status``: none, updated, gone or failed.
+
+    """
+    status = refresh_post(grid_id)
+    logfire.info("Availability post refreshed", grid_id=grid_id, status=status)
+    return {"status": status}
 
 
 @task

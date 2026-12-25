@@ -15,6 +15,7 @@ from ninja.security import APIKeyHeader
 
 from apps.accounts.models import User, YouTubeVideo
 from apps.dbot_api.models import BotStats
+from apps.events.availability_post import Outcome, confirm_availability, post_availability
 from apps.magic_links.models import MagicLink
 from apps.team.models import DiscordChannel, DiscordRole, MembershipApplication, RosterFilter
 from apps.zwiftpower.models import ZPTeamRiders
@@ -194,6 +195,23 @@ class SyncGuildChannelsRequest(Schema):
     channels: list[DiscordChannelSchema]
 
 
+class AvailabilityPostRequest(Schema):
+    """Request schema for ``/availability``.
+
+    Discord ids are strings, as in Discord's own API: they do not fit a JSON number.
+    """
+
+    channel_id: str
+    bot_user_id: str = ""
+    squad_id: int | None = None
+
+
+class AvailabilityConfirmRequest(Schema):
+    """Request schema for a press of the "Mine is right" button."""
+
+    message_id: str
+
+
 class DBotAuth(APIKeyHeader):
     r"""API key authentication via X-API-Key, X-Guild-Id, and X-Discord-User-Id headers.
 
@@ -286,6 +304,8 @@ class DBotAuth(APIKeyHeader):
 
 
 api = NinjaAPI(auth=DBotAuth(), urls_namespace="dbot_api")
+
+NOT_A_TEAM_MEMBER = "You need a team account on the site first: sign in there with Discord, then try again."
 
 
 @api.get("/bot_config")
@@ -1328,3 +1348,102 @@ def get_membership_application(request: HttpRequest, discord_id: str) -> dict:
             {"error": "Application not found", "discord_id": discord_id},
             status=404,
         )
+
+
+def _availability_user(request: HttpRequest) -> User | None:
+    """Find the team member behind an availability call.
+
+    Args:
+        request: The authenticated bot request.
+
+    Returns:
+        The user, or None when that Discord account has no site account, or one that is not
+        a team member -- the same people the site's availability pages refuse.
+
+    """
+    user = User.objects.filter(discord_id=request.auth["discord_user_id"]).first()  # ty:ignore[unresolved-attribute]
+    return user if user is not None and user.is_team_member else None
+
+
+def _availability_answer(request: HttpRequest, outcome: Outcome) -> dict:
+    """Shape an outcome for the bot, which shows ``message`` as it is.
+
+    Args:
+        request: The authenticated bot request.
+        outcome: What came of the call.
+
+    Returns:
+        ``{"status", "message", "squads"}``.
+
+    """
+    logfire.info(
+        "Bot availability call handled",
+        path=request.path,
+        discord_user_id=request.auth["discord_user_id"],  # ty:ignore[unresolved-attribute]
+        status=outcome.status,
+    )
+    return {"status": outcome.status, "message": outcome.message, "squads": outcome.squads}
+
+
+@api.post("/availability")
+def post_squad_availability(request: HttpRequest, payload: AvailabilityPostRequest) -> dict:
+    """Post a race-series squad's next race in its Discord channel, for ``/availability``.
+
+    See :func:`apps.events.availability_post.post_availability` for who may post, who gets
+    mentioned and which squad is meant.
+
+    Args:
+        request: The HTTP request.
+        payload: ``channel_id`` (a thread's parent when run in a thread), ``bot_user_id`` and,
+            after a "choose" answer, the ``squad_id`` picked.
+
+    Returns:
+        ``{"status", "message", "squads"}``: status is posted, existing, choose or refused,
+        and ``squads`` lists ``{"id", "label"}`` to pick from. A 400 error for a channel id
+        that is not a Discord id.
+
+    """
+    from apps.accounts.services import is_discord_snowflake
+
+    if not is_discord_snowflake(payload.channel_id):
+        return api.create_response(  # ty:ignore[invalid-return-type]
+            request, {"error": "channel_id must be a Discord channel id"}, status=400
+        )
+    user = _availability_user(request)
+    if user is None:
+        return _availability_answer(request, Outcome("refused", NOT_A_TEAM_MEMBER))
+    outcome = post_availability(
+        user,
+        channel_id=int(payload.channel_id),
+        squad_id=payload.squad_id,
+        bot_user_id=payload.bot_user_id,
+        site_url=request.build_absolute_uri("/"),
+    )
+    return _availability_answer(request, outcome)
+
+
+@api.post("/availability/confirm")
+def confirm_squad_availability(request: HttpRequest, payload: AvailabilityConfirmRequest) -> dict:
+    """Record a press of "Mine is right" on an ``/availability`` post.
+
+    See :func:`apps.events.availability_post.confirm_availability`.
+
+    Args:
+        request: The HTTP request.
+        payload: ``message_id``, the post the button is on.
+
+    Returns:
+        ``{"status", "message", "squads"}``: status is confirmed or refused. A 400 error for a
+        message id that is not a Discord id.
+
+    """
+    from apps.accounts.services import is_discord_snowflake
+
+    if not is_discord_snowflake(payload.message_id):
+        return api.create_response(  # ty:ignore[invalid-return-type]
+            request, {"error": "message_id must be a Discord message id"}, status=400
+        )
+    user = _availability_user(request)
+    if user is None:
+        return _availability_answer(request, Outcome("refused", NOT_A_TEAM_MEMBER))
+    return _availability_answer(request, confirm_availability(user, int(payload.message_id)))

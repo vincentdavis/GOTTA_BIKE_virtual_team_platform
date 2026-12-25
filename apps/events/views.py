@@ -59,6 +59,7 @@ from apps.events import (
     squad_roles,
 )
 from apps.events.answer_facets import answers_payload, build_facets, panel_starts_open
+from apps.events.availability_post import queue_refresh
 from apps.events.availability_schedules import grid_from_template
 from apps.events.calendar_utils import build_race_ics, race_calendar_urls, unsign_race_token
 from apps.events.channel_access import can_view
@@ -5539,6 +5540,7 @@ def availability_status_view(request: HttpRequest, event_pk: int, squad_pk: int,
 
     grid.status = new_status
     grid.save(update_fields=["status", "updated_at"])
+    queue_refresh(grid)
 
     logfire.info(
         "Availability grid status changed",
@@ -8499,6 +8501,7 @@ def slot_selection_create_view(
     )
     selection.selected_users.set(User.objects.filter(pk__in=selected_user_ids))
     _set_slot_substitutes(selection, request)
+    queue_refresh(grid)
 
     logfire.info(
         "Slot selection created" if created else "Slot selection updated",
@@ -8584,6 +8587,7 @@ def slot_selection_update_view(
     )
     selection.selected_users.set(User.objects.filter(pk__in=selected_user_ids))
     _set_slot_substitutes(selection, request)
+    queue_refresh(grid)
 
     logfire.info(
         "Slot selection updated",
@@ -8632,6 +8636,7 @@ def slot_selection_delete_view(
         user_id=request.user.id,
     )
     selection.delete()
+    queue_refresh(grid)
 
     return _render_slot_selections_partial(request, event, squad, grid)
 
@@ -8706,6 +8711,7 @@ def slot_selection_create_thread_view(
         if "substitutes" in request.POST:
             _set_slot_substitutes(selection, request)
 
+    queue_refresh(grid)
     error = _create_slot_thread(selection, squad, grid, request.user, request=request)
     if error:
         return HttpResponse(error, status=400)
@@ -8786,6 +8792,7 @@ def slot_selection_post_update_view(
     if "substitutes" in request.POST:
         _set_slot_substitutes(selection, request)
 
+    queue_refresh(grid)
     error = _post_slot_thread_update(selection, request.user, request=request)
     if error:
         return HttpResponse(error, status=400)

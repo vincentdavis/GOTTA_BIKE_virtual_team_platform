@@ -255,6 +255,36 @@ Create a filtered roster link from Discord channel members.
 }
 ```
 
+#### POST /api/dbot/availability
+
+Post a race-series squad's next race in its Discord channel, for `/availability`. The requesting user must be a team member who is in the squad or manages its availability.
+
+**Body:**
+```json
+{
+  "channel_id": "123456789",
+  "bot_user_id": "987654321",
+  "squad_id": null
+}
+```
+
+`channel_id` is where the command was run (a thread's parent channel). `bot_user_id` is the bot's own ID: the call is refused when the site posts as a different bot. `squad_id` is only sent after a `choose` answer.
+
+**Response:**
+```json
+{
+  "status": "posted",
+  "message": "Posted and pinged the squad: https://discord.com/channels/...",
+  "squads": []
+}
+```
+
+`status` is `posted`, `existing` (a recent post is linked instead), `choose` (pick from `squads`, each `{"id", "label"}`, and call again) or `refused`. `message` is ready to show.
+
+#### POST /api/dbot/availability/confirm
+
+Record a press of "Mine is right" for the requesting user. The body is `{"message_id": "123456789"}`; the answer has the same shape, with `status` `confirmed` or `refused`.
+
 #### POST /api/dbot/membership_application
 
 Create a new membership application from Discord modal.

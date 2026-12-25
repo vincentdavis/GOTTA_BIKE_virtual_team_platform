@@ -32,6 +32,7 @@ from apps.accounts.decorators import team_member_required
 from apps.accounts.discord_service import send_discord_channel_message
 from apps.accounts.models import User
 from apps.events import rider_sort, rider_stats, series, squad_roles
+from apps.events.availability_post import queue_refresh
 from apps.events.calendar_utils import race_calendar_urls
 from apps.events.context_processors import PENDING_AVAILABILITY_CACHE_PREFIX
 from apps.events.forms import (
@@ -560,6 +561,7 @@ def _save_sheet(
             ss.grid = sheet
             ss.save()
         moved_races, blocked_races = series.move_scheduled_races(sheet, [(old, new) for _, old, new in moves])
+    queue_refresh(sheet)
 
     numbers = {stage.pk: number for number, stage in enumerate(stages, 1)}
     by_stage = {ss.stage_id: ss for ss in rows}
@@ -780,8 +782,9 @@ def series_respond(request: HttpRequest, event: Event, squad: Squad, grid: Avail
                     entry["note"] = form.cleaned_data[f"note_{pk}"]
                 answers[str(pk)] = entry
             AvailabilityResponse.objects.update_or_create(
-                grid=grid, user=request.user, defaults={"stage_answers": answers}
+                grid=grid, user=request.user, defaults={"stage_answers": answers, "checked_at": now}
             )
+            queue_refresh(grid)
             # The badge would otherwise keep asking for up to a minute after the answer.
             cache.delete(f"{PENDING_AVAILABILITY_CACHE_PREFIX}:{request.user.pk}")
             logfire.info(

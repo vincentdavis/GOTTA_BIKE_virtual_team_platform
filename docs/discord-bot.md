@@ -41,6 +41,7 @@ The bot is organized into cogs (modules):
 | Cog | File | Description |
 |-----|------|-------------|
 | About | `about.py` | Informational commands |
+| Availability | `availability.py` | The next-race availability post and its button |
 | Diagnostics | `diagnostics.py` | Debug commands (debug mode only) |
 | MemberSync | `member_sync.py` | Sync Discord members to Django |
 | RoleSync | `role_sync.py` | Sync Discord roles to Django |
@@ -58,6 +59,22 @@ The bot is organized into cogs (modules):
 | `/teammate_profile` | View a teammate's profile (with autocomplete search) |
 | `/team_links` | Get a magic link to the team links page |
 | `/sync_my_roles` | Sync your Discord roles to the team database |
+| `/availability` | Ask your squad to check their availability for the next race (see below) |
+
+#### `/availability`
+
+For squads in a race series. Run it in the squad's channel, or a thread there; from any other channel it uses your own squad, and asks which one if you have several. It always posts in the squad's own channel.
+
+The post shows the squad's next race: its time, course, whether there are riders enough, and who answered what. Riders' notes are never shown. Two buttons sit under it:
+
+- **Mine is right** confirms the answer you already gave, and puts a tick by your name.
+- **Change mine** opens your answers on the site. Saving there gives you the tick too.
+
+The post follows the site: it is redrawn when someone answers, a stage time or lineup changes, or the sheet is closed. A rider in the lineup who answers No is flagged at the top. Once the race starts, the buttons go.
+
+**Who can use it:** the squad's riders and leaders, and anyone else who can manage its availability. Only those who can manage it ping the squad role, at most once every 30 minutes, counted together with the site's Re-Post button. A new post takes the buttons off the one before it.
+
+The site makes the post, so its Discord bot token (site settings, Discord Guild) must belong to the same bot that runs the commands. If not, the command says so and posts nothing.
 
 ### Debug Mode Only
 
@@ -107,6 +124,8 @@ The bot communicates with Django via the Discord Bot API:
 | `POST /api/dbot/sync_guild_members` | Sync all guild members |
 | `POST /api/dbot/member_left/{discord_id}` | Report that a member left the server (signs them out at once) |
 | `POST /api/dbot/sync_user_roles/{discord_id}` | Sync a user's roles |
+| `POST /api/dbot/availability` | Post a squad's next race in its channel |
+| `POST /api/dbot/availability/confirm` | Record a press of "Mine is right" |
 
 ### Authentication
 

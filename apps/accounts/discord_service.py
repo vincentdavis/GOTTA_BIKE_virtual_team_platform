@@ -21,6 +21,7 @@ DISCORD_API_BASE = "https://discord.com/api/v10"
 # Discord's own JSON error codes (the ``code`` in an error body) that tell a person what to
 # fix: https://discord.com/developers/docs/topics/opcodes-and-status-codes#json
 DISCORD_UNKNOWN_CHANNEL = 10003
+DISCORD_UNKNOWN_MESSAGE = 10008  # the message was deleted
 DISCORD_MISSING_ACCESS = 50001  # the bot cannot see the channel at all
 DISCORD_NON_TEXT_CHANNEL = 50008  # "Cannot send messages in a non-text channel"
 DISCORD_MISSING_PERMISSIONS = 50013  # it can see the channel but may not do this there
@@ -36,6 +37,7 @@ class ChannelPostResult:
         discord_code: The ``code`` in Discord's error body, such as 50001 (Missing Access) or
             50013 (Missing Permissions); None when it gave none.
         skipped: Why nothing was sent: ``"no_channel"`` or ``"no_token"``; ``""`` otherwise.
+        message_id: The posted message's Discord id, or "" when nothing was posted.
 
     """
 
@@ -43,6 +45,24 @@ class ChannelPostResult:
     status_code: int | None = None
     discord_code: int | None = None
     skipped: str = ""
+    message_id: str = ""
+
+
+def _message_id(response: httpx.Response) -> str:
+    """Read the id of the message Discord just posted.
+
+    Args:
+        response: Discord's successful answer.
+
+    Returns:
+        The id, or "" when the answer does not carry one.
+
+    """
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    return str(body.get("id") or "") if isinstance(body, dict) else ""
 
 
 def _discord_error(response: httpx.Response) -> tuple[int | None, str]:
@@ -172,8 +192,8 @@ _MAX_RATE_LIMIT_RETRIES = 3
 _MAX_RETRY_AFTER_SECONDS = 30.0
 
 
-def _post_with_retry(client: httpx.Client, url: str, **kwargs) -> httpx.Response:
-    """POST to Discord, waiting out a 429 instead of treating it as a failure.
+def _post_with_retry(client: httpx.Client, url: str, *, method: str = "post", **kwargs) -> httpx.Response:
+    """POST (or PATCH) to Discord, waiting out a 429 instead of treating it as a failure.
 
     Opening a DM channel is itself rate limited, and the expiring-verification task sends in a
     loop with only a short sleep between riders -- so on a busy threshold day the first few
@@ -186,13 +206,15 @@ def _post_with_retry(client: httpx.Client, url: str, **kwargs) -> httpx.Response
     Args:
         client: An open httpx client.
         url: The endpoint to post to.
-        **kwargs: Passed through to ``client.post``.
+        method: The client method to send with: "post" or "patch".
+        **kwargs: Passed through to that method.
 
     Returns:
         The final response, which may still be an error status for the caller to raise on.
 
     """
-    response = client.post(url, **kwargs)
+    send = getattr(client, method)
+    response = send(url, **kwargs)
     for attempt in range(_MAX_RATE_LIMIT_RETRIES):
         if response.status_code != 429:
             return response
@@ -220,7 +242,7 @@ def _post_with_retry(client: httpx.Client, url: str, **kwargs) -> httpx.Response
             attempt=attempt + 1,
         )
         time.sleep(wait)
-        response = client.post(url, **kwargs)
+        response = send(url, **kwargs)
     return response
 
 
@@ -353,6 +375,8 @@ def post_discord_channel_message(
     silent: bool = False,
     allowed_user_ids: list[str] | None = None,
     allowed_role_ids: list[str] | None = None,
+    embeds: list[dict] | None = None,
+    components: list[dict] | None = None,
 ) -> ChannelPostResult:
     """Send a message to a Discord channel, and say what became of it.
 
@@ -367,9 +391,11 @@ def post_discord_channel_message(
         allowed_user_ids: Discord user IDs whose @mentions should notify (see
             ``send_discord_channel_message``).
         allowed_role_ids: Discord role IDs whose @mentions should notify.
+        embeds: Discord embeds to show under the message.
+        components: Discord component rows (buttons) to show under the message.
 
     Returns:
-        The result: posted or not, with Discord's status and error code when it answered.
+        The result: posted or not, with the message's id, or Discord's status and error code.
 
     """
     if not channel_id or channel_id == 0:
@@ -397,6 +423,10 @@ def post_discord_channel_message(
             "users": allowed_user_ids or [],
             "roles": allowed_role_ids or [],
         }
+    if embeds is not None:
+        payload["embeds"] = embeds
+    if components is not None:
+        payload["components"] = components
 
     try:
         with httpx.Client(timeout=10.0) as client:
@@ -407,7 +437,7 @@ def post_discord_channel_message(
             )
             response.raise_for_status()
             logfire.info("Discord channel message sent", channel_id=str(channel_id), silent=silent)
-            return ChannelPostResult(ok=True, status_code=response.status_code)
+            return ChannelPostResult(ok=True, status_code=response.status_code, message_id=_message_id(response))
 
     except httpx.HTTPStatusError as e:
         discord_code, discord_message = _discord_error(e.response)
@@ -427,6 +457,65 @@ def post_discord_channel_message(
             error=str(e),
         )
         return ChannelPostResult(ok=False)
+
+
+def edit_discord_channel_message(
+    channel_id: str | int,
+    message_id: str | int,
+    *,
+    content: str | None = None,
+    embeds: list[dict] | None = None,
+    components: list[dict] | None = None,
+) -> ChannelPostResult:
+    """Change a message the bot posted earlier. What is left out stays as it was.
+
+    An edit never notifies anyone, and mentions are switched off here as well.
+
+    Args:
+        channel_id: The channel the message is in.
+        message_id: The message.
+        content: New text, or None to keep it.
+        embeds: New embeds, or None to keep them.
+        components: New component rows, ``[]`` to remove the buttons, or None to keep them.
+
+    Returns:
+        The result: edited or not, with Discord's status and error code when it answered.
+
+    """
+    bot_token = config.DISCORD_BOT_TOKEN
+    if not bot_token:
+        logfire.warning("DISCORD_BOT_TOKEN not configured, skipping channel message edit")
+        return ChannelPostResult(ok=False, skipped="no_token")
+    changes = {"content": content, "embeds": embeds, "components": components}
+    payload: dict = {key: value for key, value in changes.items() if value is not None}
+    payload["allowed_mentions"] = {"parse": []}
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            response = _post_with_retry(
+                client,
+                f"{DISCORD_API_BASE}/channels/{channel_id}/messages/{message_id}",
+                method="patch",
+                headers={"Authorization": f"Bot {bot_token}", "Content-Type": "application/json"},
+                json=payload,
+            )
+            response.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        discord_code, discord_message = _discord_error(e.response)
+        logfire.warning(
+            "Failed to edit Discord channel message",
+            channel_id=str(channel_id),
+            message_id=str(message_id),
+            status_code=e.response.status_code,
+            discord_code=discord_code,
+            discord_message=discord_message,
+        )
+        return ChannelPostResult(ok=False, status_code=e.response.status_code, discord_code=discord_code)
+    except httpx.RequestError as e:
+        logfire.error(
+            "Discord API request failed for channel message edit", channel_id=str(channel_id), error=str(e)
+        )
+        return ChannelPostResult(ok=False)
+    return ChannelPostResult(ok=True, status_code=response.status_code, message_id=str(message_id))
 
 
 def create_discord_thread(
