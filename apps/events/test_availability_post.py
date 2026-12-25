@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 from constance.test import override_config
 from django.contrib.auth.models import AnonymousUser
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -135,7 +136,7 @@ def sheet(squad, stages):  # noqa: F811
     return _sheet(squad, stages, [_when(11), _when(18), _when(25)])
 
 
-def _call(client, path, user, **body) -> dict:
+def _call(client, path, user, *, host="testserver", **body) -> dict:
     """Call the bot API as a Discord user.
 
     Returns:
@@ -149,7 +150,7 @@ def _call(client, path, user, **body) -> dict:
         HTTP_X_API_KEY=API_KEY,
         HTTP_X_GUILD_ID=str(GUILD),
         HTTP_X_DISCORD_USER_ID=str(user.discord_id),
-        HTTP_HOST="testserver",
+        HTTP_HOST=host,
     )
     assert response.status_code == 200, response.content
     return response.json()
@@ -231,6 +232,19 @@ def test_change_mine_opens_the_riders_answer_page(client, discord, squad, sheet,
     path = reverse("events:availability_respond", args=[squad.event_id, squad.pk, sheet.pk])
     assert confirm["custom_id"] == CONFIRM_BUTTON_ID
     assert change["url"] == f"http://testserver{path}"
+
+
+@pytest.mark.django_db
+@override_settings(
+    RAILWAY_PRIVATE_DOMAIN="app.railway.internal",
+    ALLOWED_HOSTS=["localhost", "app.example.com", "app.railway.internal"],
+)
+def test_the_link_is_public_when_the_bot_calls_over_the_private_network(client, discord, sheet, ana) -> None:
+    answer = _command(client, ana, host="app.railway.internal:8080")
+    assert answer["status"] == "posted"
+    [row] = discord.posts[0]["components"]
+    assert row["components"][1]["url"].startswith("https://app.example.com/events/")
+    assert AvailabilityPost.objects.get().site_url == "https://app.example.com/"
 
 
 @pytest.mark.django_db

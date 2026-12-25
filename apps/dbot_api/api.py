@@ -6,8 +6,10 @@ from typing import Any
 
 import logfire
 from constance import config as constance_config
+from django.conf import settings
 from django.db.models import Q
 from django.http import HttpRequest  # noqa: TC002  # Django Ninja resolves endpoint annotations at runtime
+from django.http.request import split_domain_port
 from django.urls import reverse
 from django.utils import timezone
 from ninja import NinjaAPI, Schema
@@ -1350,6 +1352,30 @@ def get_membership_application(request: HttpRequest, discord_id: str) -> dict:
         )
 
 
+def _public_site_url(request: HttpRequest) -> str:
+    """Work out the site's address for a link people open from Discord.
+
+    The bot calls over Railway's private network, so the request's own host is one that only
+    Railway can reach. The public one is then the first real domain in ``ALLOWED_HOSTS``.
+
+    Args:
+        request: The bot's request.
+
+    Returns:
+        The address, ending with a slash.
+
+    """
+    private = getattr(settings, "RAILWAY_PRIVATE_DOMAIN", "")
+    host, _port = split_domain_port(request.get_host())
+    if private and host == private:
+        local = {private, "*", "localhost", "127.0.0.1", "0.0.0.0"}  # noqa: S104 — an exclusion list, not a bind address
+        public = next((name for name in settings.ALLOWED_HOSTS if name not in local and not name.startswith(".")), None)
+        if public:
+            return f"https://{public}/"
+        logfire.error("No public host in ALLOWED_HOSTS: a Discord link will use the private one", path=request.path)
+    return request.build_absolute_uri("/")
+
+
 def _availability_user(request: HttpRequest) -> User | None:
     """Find the team member behind an availability call.
 
@@ -1417,7 +1443,7 @@ def post_squad_availability(request: HttpRequest, payload: AvailabilityPostReque
         channel_id=int(payload.channel_id),
         squad_id=payload.squad_id,
         bot_user_id=payload.bot_user_id,
-        site_url=request.build_absolute_uri("/"),
+        site_url=_public_site_url(request),
     )
     return _availability_answer(request, outcome)
 
