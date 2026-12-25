@@ -15,6 +15,7 @@ See the service's endpoints:
 - ``POST /api/zwift/oauth/relink`` -> ``{relinked, zwid, connected_at}`` (moves a link between ids)
 - ``GET  /api/zwift/users/<id>/profile-stats`` -> windowed metric min/max
 - ``POST /api/zwift/users/<id>/profile/refresh`` -> the profile, re-read from Zwift now
+- ``GET  /api/service/status`` -> ``{rides, tasks}``, counts for the status page
 """
 
 from __future__ import annotations
@@ -332,6 +333,27 @@ def get_activity_stats(user_id: str, days: int = 30) -> dict | None:
         return response.json()
     except httpx.HTTPError as e:
         logfire.error("Zwift activity stats fetch failed", user_id=user_id, error=str(e))
+        return None
+
+
+def get_service_status() -> dict | None:
+    """Ask the service how it is getting on, for the status page.
+
+    Returns:
+        ``{"rides": {"stored_24h", "last_received_at", "waiting", "oldest_waiting_at"},
+        "tasks": {"failed_7d", "failed_1h", "succeeded_1h"}}``, or None if the service is
+        unconfigured or did not answer.
+
+    """
+    if not is_configured():
+        return None
+    try:
+        # Somebody is waiting for the page, as with a status read.
+        response = httpx.get(_url("/api/service/status"), headers=_headers(), timeout=STATUS_TIMEOUT)
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError) as e:
+        logfire.error("Zwift service status fetch failed", error=str(e))
         return None
 
 

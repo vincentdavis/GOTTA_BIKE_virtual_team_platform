@@ -219,3 +219,19 @@ def client_(client):
 
     """
     return client
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        ({"return_value": _response(200, {"rides": {}, "tasks": {}})}, {"rides": {}, "tasks": {}}),
+        ({"return_value": _response(503, {})}, None),
+        ({"return_value": _response(200, text="<html>")}, None),
+        ({"side_effect": httpx.ReadTimeout("slow")}, None),
+    ],
+)
+def test_the_status_pages_question_is_quick_and_never_raises(failure, expected):
+    with patch("apps.zwift.client.httpx.get", **failure) as get:
+        assert client.get_service_status() == expected
+
+    assert get.call_args.kwargs["timeout"] is client.STATUS_TIMEOUT

@@ -44,6 +44,23 @@ def _no_cached_checks():
     cache.delete(checks.CACHE_KEY)
 
 
+@pytest.fixture(autouse=True)
+def zauth(monkeypatch):
+    """Stand in for zauth, which is not set up until a test says what it answers.
+
+    Returns:
+        ``zauth(answer)``, with None for no answer.
+
+    """
+    monkeypatch.setattr(checks.zwift_client, "is_configured", lambda: False)
+
+    def answers(answer):
+        monkeypatch.setattr(checks.zwift_client, "is_configured", lambda: True)
+        monkeypatch.setattr(checks.zwift_client, "get_service_status", lambda: answer)
+
+    return answers
+
+
 @pytest.fixture
 def run():
     """Record a finished background task.
@@ -251,6 +268,96 @@ def test_the_change_count_covers_a_day_and_is_absent_when_unknown(run):
     run("update_team_riders", {"changed": 3}, hours_ago=1)
     run("update_team_riders", {"changed": 100}, hours_ago=30)
     assert "3 changes to rider numbers" in _text(_check("ZwiftPower"))
+
+
+# --- What zauth says about itself --------------------------------------------
+
+
+def _zauth_says(*, arrived=0.1, waiting=0, oldest=None, failed=(0, 0), succeeded=80) -> dict:
+    """Build zauth's answer; ``arrived`` and ``oldest`` are in hours ago.
+
+    Returns:
+        The answer.
+
+    """
+
+    def at(hours):
+        return None if hours is None else (timezone.now() - timedelta(hours=hours)).isoformat()
+
+    return {
+        "rides": {
+            "stored_24h": 212,
+            "last_received_at": at(arrived),
+            "waiting": waiting,
+            "oldest_waiting_at": at(oldest),
+        },
+        "tasks": {"failed_7d": failed[0], "failed_1h": failed[1], "succeeded_1h": succeeded},
+    }
+
+
+def test_every_member_sees_the_rides_and_the_failed_tasks(client, user, zauth):
+    """Vincent's call, 2026-12-24: neither is only for admins."""
+    zauth(_zauth_says(waiting=3, oldest=0.5, failed=(5, 0)))
+    client.force_login(user)
+
+    body = client.get(reverse("site_status:status")).content.decode()
+
+    assert "212 rides stored in the last 24 hours" in body
+    assert "3 waiting to be fetched, the oldest for 30 minutes" in body
+    assert "Last one arrived 6 minutes ago" in body
+    assert "5 background tasks failed in the last 7 days" in body
+    assert "Everything is working" in body
+
+
+@pytest.mark.parametrize(
+    ("answer", "state"),
+    [
+        ({}, State.WORKING),
+        ({"waiting": 1, "oldest": 1.9}, State.WORKING),
+        ({"waiting": 1, "oldest": 2.1}, State.LATE),
+        ({"arrived": 13}, State.LATE),
+        ({"arrived": 37}, State.STOPPED),
+        # A ride that waits must not make a stop look like a delay.
+        ({"arrived": 37, "waiting": 1, "oldest": 2.1}, State.STOPPED),
+        ({"arrived": None}, State.UNKNOWN),
+        ({"arrived": None, "waiting": 1, "oldest": 2.1}, State.LATE),
+    ],
+)
+def test_when_rides_are_called_late(zauth, answer, state):
+    zauth(_zauth_says(**answer))
+
+    assert _check("Rides").state == state
+
+
+@pytest.mark.parametrize(
+    ("failed", "succeeded", "state"),
+    [
+        ((400, 2), 0, State.WORKING),
+        ((400, 3), 0, State.FAILING),
+        ((400, 3), 20, State.WORKING),
+        ((400, 21), 20, State.FAILING),
+    ],
+)
+def test_when_zauths_work_is_called_failing(zauth, failed, succeeded, state):
+    """By the last hour: an outage that is over still shows in the week's count."""
+    zauth(_zauth_says(failed=failed, succeeded=succeeded))
+
+    assert _check("Zwift data service").state == state
+
+
+def test_a_zauth_that_does_not_answer_is_said_to_fail(client, user, zauth):
+    zauth(None)
+    client.force_login(user)
+
+    body = client.get(reverse("site_status:status")).content.decode()
+
+    assert "Zwift data service is failing" in body
+    assert "It did not answer just now" in body
+    assert all(check.name != "Rides" for check in checks.site_checks())
+
+
+def test_zauth_is_left_out_where_none_is_set_up():
+    assert not {"Rides", "Zwift data service"} & {check.name for check in checks.site_checks()}
 
 
 # --- The counts themselves ---------------------------------------------------

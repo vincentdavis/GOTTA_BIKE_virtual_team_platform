@@ -21,9 +21,11 @@ from django.apps import apps as django_apps
 from django.core.cache import cache
 from django.db.models import Count, Max, Min, Q
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.site_status.models import SignInEvent
 from apps.site_status.wording import ago, every, plural, span
+from apps.zwift import client as zwift_client
 
 CACHE_KEY = "site_status:checks"
 CACHE_SECONDS = 60
@@ -36,9 +38,14 @@ UPSTREAM_INTERVAL = DAY
 GRACE = timedelta(hours=2)
 # Late this many times over is no longer late.
 STOPPED_FACTOR = 3
-# Failures in the last hour before sign-in is called broken. One rider retrying a bad
-# connection is not an outage, so they also have to outnumber the sign-ins that worked.
-FAILING_SIGN_INS = 3
+# Failures in the last hour before sign-in, or the work zauth does, is called broken. One rider
+# retrying a bad connection is not an outage, so they also have to outnumber what worked.
+FAILING_COUNT = 3
+# How long a ride may wait. zauth tries again about an hour after Zwift refuses it, so one that
+# waits longer was refused twice, or nothing is fetching rides.
+RIDE_LATE_AFTER = timedelta(hours=2)
+# Hundreds of rides arrive a day, at all hours, so half a day without one is not a quiet spell.
+NO_RIDES_LATE_AFTER = timedelta(hours=12)
 # How long a verification may wait for a reviewer before the queue is called late.
 REVIEW_LATE_AFTER = WEEK
 # Runs read per task. Far more than a day of the most frequent one, retries included.
@@ -51,7 +58,7 @@ class State(StrEnum):
     WORKING = "working"
     LATE = "late"
     STOPPED = "stopped"
-    # Sign-in only: it has no schedule to be late for.
+    # For what has no schedule to be late for: signing in, and the work zauth does.
     FAILING = "failing"
     # Nothing recorded yet. Not a problem, and not counted as one.
     UNKNOWN = "unknown"
@@ -360,7 +367,7 @@ def sign_in_check() -> Check:
         return Check(name="Signing in", state=State.UNKNOWN, lines=["No sign-ins counted yet"])
 
     failed = hour.get(outcome.FAILED, 0)
-    failing = failed >= FAILING_SIGN_INS and failed > hour.get(outcome.SUCCESS, 0)
+    failing = failed >= FAILING_COUNT and failed > hour.get(outcome.SUCCESS, 0)
 
     def sentence(label: str, counts: dict[str, int]) -> str:
         text = f"{label}: {counts.get(outcome.SUCCESS, 0)} signed in, {counts.get(outcome.FAILED, 0)} failed"
@@ -438,6 +445,66 @@ def _profiles_check(feed: Feed) -> Check:
     )
 
 
+def _rides_check(rides: dict) -> Check:
+    """Report the rides Zwift sends zauth, which fill Recent Activities on a member's profile.
+
+    Args:
+        rides: The ``rides`` part of what zauth says about itself.
+
+    Returns:
+        The check.
+
+    """
+    last, oldest = (parse_datetime(rides[key] or "") for key in ("last_received_at", "oldest_waiting_at"))
+    lines = [f"{plural(rides['stored_24h'], 'ride')} stored in the last 24 hours"]
+    if oldest is not None:
+        lines.append(f"{rides['waiting']:,} waiting to be fetched, the oldest for {span(timezone.now() - oldest)}")
+    waiting_too_long = oldest is not None and timezone.now() - oldest > RIDE_LATE_AFTER
+    state = state_for(last, late_after=NO_RIDES_LATE_AFTER)
+    return Check(
+        name="Rides",
+        state=worst(state, State.LATE) if waiting_too_long else state,
+        lines=lines,
+        aside=[f"Last one arrived {ago(last)}"] if last else [],
+    )
+
+
+def _data_service_check(tasks: dict | None) -> Check:
+    """Report the background work zauth does: rides, sign-ups, imports and rider numbers.
+
+    Args:
+        tasks: The ``tasks`` part of what zauth says about itself, or None when it did not answer.
+
+    Returns:
+        The check.
+
+    """
+    name = "Zwift data service"
+    if tasks is None:
+        return Check(name=name, state=State.FAILING, lines=["It did not answer just now"])
+    broken = tasks["failed_1h"] >= FAILING_COUNT and tasks["failed_1h"] > tasks["succeeded_1h"]
+    return Check(
+        name=name,
+        state=State.FAILING if broken else State.WORKING,
+        lines=[f"{plural(tasks['failed_7d'], 'background task')} failed in the last 7 days"],
+    )
+
+
+def _data_service_checks() -> list[Check]:
+    """Ask zauth how it is getting on.
+
+    Returns:
+        Its lines of the page, or none where no zauth is set up.
+
+    """
+    if not zwift_client.is_configured():
+        return []
+    status = zwift_client.get_service_status()
+    if status is None:
+        return [_data_service_check(None)]
+    return [_rides_check(status["rides"]), _data_service_check(status["tasks"])]
+
+
 def _roles_check() -> Check | None:
     """Report the syncs that hand out Discord roles.
 
@@ -513,6 +580,7 @@ def site_checks() -> list[Check]:
         _zwift_check(ages["zwift_api"], profiles.interval),
         _zwiftpower_check(ages["zwiftpower"], profiles.interval),
         _zwiftracing_check(ages["zwiftracing"], profiles.interval),
+        *_data_service_checks(),
         _profiles_check(profiles),
         _roles_check(),
         _reviews_check(),
