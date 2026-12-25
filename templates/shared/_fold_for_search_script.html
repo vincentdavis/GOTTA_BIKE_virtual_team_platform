@@ -1,0 +1,8 @@
+<script>
+// Text as a search box should compare it: lower case, and without accents, so "sacre"
+// finds "Sacré Trois!" and "francois" finds "François". Fold both sides of the match.
+// Include this before the script that uses it.
+function foldForSearch(text) {
+  return (text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+</script>

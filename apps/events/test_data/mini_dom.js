@@ -4,7 +4,7 @@
 // rather than passing on a stub. Not a browser: no layout, no CSS, and inline handler
 // attributes (onclick="...") are not wired -- a check calls the page's functions instead.
 //
-// Used by squad_tag_filter_check.js and squad_tag_editor_check.js.
+// Used by squad_tag_filter_check.js, squad_tag_editor_check.js and accent_search_check.js.
 'use strict';
 const vm = require('vm');
 
@@ -165,11 +165,29 @@ class Element extends Node {
     set type(value) { this.setAttribute('type', value); }
     get value() {
         if (this._value !== null) return this._value;
+        if (this.localName === 'select') return this.options.length ? this.options[this.selectedIndex].value : '';
         return this.localName === 'textarea' ? this.textContent : (this.getAttribute('value') || '');
     }
     set value(value) { this._value = String(value); }
     get checked() { return this._checked === null ? this.hasAttribute('checked') : this._checked; }
     set checked(value) { this._checked = !!value; }
+    // data-* attributes, as el.dataset.camelCase.
+    get dataset() {
+        const el = this;
+        const attr = key => 'data-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
+        return new Proxy({}, {
+            get: (_, key) => el.getAttribute(attr(key)) ?? undefined,
+            set: (_, key, value) => { el.setAttribute(attr(key), value); return true; },
+            has: (_, key) => el.hasAttribute(attr(key)),
+            deleteProperty: (_, key) => { el.removeAttribute(attr(key)); return true; },
+        });
+    }
+    // A <select>'s options, and which one is chosen (the first, when none is marked).
+    get options() { return this.querySelectorAll('option'); }
+    get selectedIndex() {
+        const chosen = this.options.findIndex(o => (this._value === null ? o.hasAttribute('selected') : o.value === this._value));
+        return chosen === -1 && this._value === null ? 0 : chosen;
+    }
     get form() { return this.closest('form'); }
     get cells() { return this.children.filter(c => c.localName === 'td' || c.localName === 'th'); }
     get innerHTML() { throw new Error('mini_dom: reading innerHTML is not supported'); }

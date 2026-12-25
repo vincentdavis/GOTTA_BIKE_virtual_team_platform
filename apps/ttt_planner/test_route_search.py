@@ -9,9 +9,15 @@ pickers use `onchange` to prefill the course name and terrain/profile.
 The script must not put a Datastar attribute on the rows it builds: Datastar is loaded on
 every page and evaluates them as expressions, which is how a `data-text="— No route —"`
 filled the console with syntax errors.
+
+Every route search ignores accents, the /routes/ page's too: a rider asked for "Sacré Trois!"
+to be added when it was there all along, because typing "sacre" did not find it.
 """
 
 import re
+import shutil
+import subprocess  # noqa: S404 -- runs node on a page this test rendered
+from pathlib import Path
 
 import pytest
 from django.template.loader import get_template
@@ -19,6 +25,10 @@ from django.urls import reverse
 
 from apps.ladder_planner.models import LadderMatchup
 from apps.ttt_planner.models import TttPlan
+from apps.zwift_data.models import ZwiftRoute, ZwiftSegment
+
+NODE = shutil.which("node")
+SEARCH_CHECK = Path(__file__).parent.parent / "events" / "test_data" / "accent_search_check.js"
 
 
 @pytest.mark.django_db
@@ -98,3 +108,40 @@ def test_the_filter_script_writes_no_attribute_datastar_acts_on() -> None:
 
     assert not re.search(rf"dataset\.({as_dataset})\b", source)
     assert not re.search(rf"""setAttribute\(\s*['"]data-({as_attribute})(['":]|__)""", source)
+
+
+@pytest.fixture
+def accented_routes(db) -> None:
+    """Two routes that differ by an accent, a plain one, and a segment of each kind."""
+    for number, (name, world) in enumerate((
+        ("Sacre Bleu", "France"),
+        ("Sacré Trois!", "Paris"),
+        ("Tempus Fugit", "Watopia"),
+    )):
+        ZwiftRoute.objects.create(name=name, world=world, world_id=number, name_hash=str(number), distance_km=20)
+    for number, name in enumerate(("Église Sprint", "Fuego Flats")):
+        ZwiftSegment.objects.create(segment_id=number, name=name, world="Paris", world_id=1, segment_type="sprint")
+
+
+@pytest.mark.skipif(NODE is None, reason="needs node, as the Tailwind build does")
+@pytest.mark.parametrize("page", ["ttt", "ladder", "routes"])
+def test_a_search_without_the_accent_finds_the_route(auth_client, team_member, accented_routes, tmp_path, page) -> None:
+    """Runs the page's own search script -- see events/test_data/accent_search_check.js."""
+    if page == "ttt":
+        url = reverse("ttt_planner:detail", args=[TttPlan.objects.create(created_by=team_member, name="Mine").pk])
+    elif page == "ladder":
+        url = reverse("ladder_planner:detail", args=[LadderMatchup.objects.create(created_by=team_member, name="M").pk])
+    else:
+        url = reverse("routes:list")
+    rendered = tmp_path / "page.html"
+    rendered.write_text(auth_client.get(url).content.decode())
+
+    result = subprocess.run(  # noqa: S603 -- fixed arguments, a page this test rendered
+        [NODE, str(SEARCH_CHECK), str(rendered), "routes" if page == "routes" else "picker"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr

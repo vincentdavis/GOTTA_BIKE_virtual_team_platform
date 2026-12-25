@@ -1,8 +1,10 @@
+{% include "shared/_fold_for_search_script.html" %}
 <script>
 // Turn any <select class="filter-select"> into a searchable dropdown:
 // collapsed by default (input shows the current selection); on focus it opens the
-// full list and filters as you type. Progressive enhancement over the native
-// <select>, which still holds and submits the value. Shared by the squad and event forms.
+// full list and filters as you type, ignoring case and accents. Progressive enhancement
+// over the native <select>, which still holds and submits the value. Shared by the squad
+// and event forms and the planners' route pickers.
 (function () {
   function enhance(select) {
     if (select.disabled || select.dataset.filterReady) return;
@@ -52,7 +54,7 @@
         close();
       });
       list.appendChild(row);
-      return { el: row, value: opt.value, text: opt.textContent, search: opt.textContent.toLowerCase() };
+      return { el: row, value: opt.value, text: opt.textContent, search: foldForSearch(opt.textContent) };
     });
 
     function currentLabel() {
@@ -70,7 +72,7 @@
     }
 
     function render(query) {
-      var q = (query || '').trim().toLowerCase();
+      var q = foldForSearch(query).trim();
       var shown = 0;
       rows.forEach(function (row) {
         var match = !q || row.search.indexOf(q) !== -1;

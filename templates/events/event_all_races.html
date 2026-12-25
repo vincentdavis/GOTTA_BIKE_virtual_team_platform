@@ -67,6 +67,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% include "shared/_fold_for_search_script.html" %}
 <script>
 function toggleAllRacesRiders(key) {
   var row = document.getElementById('all-races-riders-' + key);
@@ -83,10 +84,6 @@ function toggleAllRacesRiders(key) {
 // Timezone and gender match the Manage Squads page -- properties of the squad, not the
 // rider. The search keeps a squad when its name, or one of its riders' names as shown,
 // contains the text, ignoring case and accents ("francois" finds "François").
-function foldForSearch(text) {
-  return (text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-}
-
 function participationNames(block) {
   if (!block._searchNames) {
     var names = [block.dataset.squadName];

@@ -218,11 +218,13 @@
 {% endblock %}
 
 {% block extra_js %}
+{% include "shared/_fold_for_search_script.html" %}
 <script>
+  // Both searches here ignore case and accents.
   function filterRoutes(q) {
-    q = (q || "").trim().toLowerCase();
+    q = foldForSearch(q).trim();
     document.querySelectorAll("#routes-table .route-row").forEach(function (row) {
-      row.style.display = !q || row.dataset.search.indexOf(q) !== -1 ? "" : "none";
+      row.style.display = !q || foldForSearch(row.dataset.search).indexOf(q) !== -1 ? "" : "none";
     });
   }
 
@@ -235,12 +237,12 @@
   }
   function segApplyFilters() {
     var world = (document.getElementById("seg-world") || {}).value || "";
-    var q = ((document.getElementById("seg-search") || {}).value || "").trim().toLowerCase();
+    var q = foldForSearch((document.getElementById("seg-search") || {}).value).trim();
     var shown = 0;
     document.querySelectorAll("#segments-table tbody tr[data-seg-type]").forEach(function (row) {
       var ok = (!segType || row.getAttribute("data-seg-type") === segType)
         && (!world || row.getAttribute("data-seg-world") === world)
-        && (!q || (row.getAttribute("data-search") || "").indexOf(q) !== -1);
+        && (!q || foldForSearch(row.getAttribute("data-search")).indexOf(q) !== -1);
       row.style.display = ok ? "" : "none";
       if (ok) { shown++; }
     });
