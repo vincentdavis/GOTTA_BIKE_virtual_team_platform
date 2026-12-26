@@ -2211,7 +2211,7 @@ class AvailabilityScheduleForm(forms.ModelForm):
             "weekday": forms.Select(attrs={"class": "select select-sm w-40"}),
             "schedule_timezone": forms.Select(attrs={"class": "select select-sm w-full"}),
             "starts_after_days": forms.NumberInput(attrs={"class": "input input-sm w-24", "min": 0, "max": 60}),
-            "close_after_days": forms.NumberInput(attrs={"class": "input input-sm w-24", "min": 1, "max": 60}),
+            "close_after_days": forms.NumberInput(attrs={"class": "input input-sm w-24", "min": 0, "max": 60}),
             "publish_mode": forms.RadioSelect(attrs={"class": "radio radio-sm"}),
         }
 
@@ -2247,7 +2247,6 @@ class AvailabilityScheduleForm(forms.ModelForm):
         )
         self.fields["starts_after_days"].min_value = 0
         self.fields["starts_after_days"].max_value = 60
-        self.fields["close_after_days"].min_value = 1
         self.fields["close_after_days"].max_value = 60
 
     def clean_post_time(self) -> str:
@@ -2267,6 +2266,18 @@ class AvailabilityScheduleForm(forms.ModelForm):
 
         """
         return sorted(set(self.cleaned_data.get("reminder_days") or []))
+
+    def clean_close_after_days(self) -> int | None:
+        """Store 0 as "stays open", the same as blank.
+
+        Closing a sheet the moment it is posted is never wanted, and the page's preview shows 0
+        as "Stays open".
+
+        Returns:
+            Days after posting to close, or None to leave the sheet open.
+
+        """
+        return self.cleaned_data.get("close_after_days") or None
 
     def clean(self) -> dict:
         """Refuse a reminder after the sheet closes: it would remind nobody about anything.

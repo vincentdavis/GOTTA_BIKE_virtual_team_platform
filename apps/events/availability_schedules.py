@@ -15,9 +15,10 @@ Three rules keep it predictable:
   passed waits for next week (``not_before``) rather than posting at once.
 
 It never touches a sheet made by hand, except to stay out of its way: a week that already has
-a sheet starting the same day is skipped, and the schedule page says so. A sheet that only
-shares some days (a captain's Monday-to-Sunday weeks beside a schedule's Friday-to-Thursday
-ones) does not stop a post; the preview points the overlap out instead.
+a sheet starting the same day is skipped, and the schedule page says so. If that sheet is
+still a draft, riders have nothing to answer, so the captains are also DMed, once, to publish
+it. A sheet that only shares some days (a captain's Monday-to-Sunday weeks beside a schedule's
+Friday-to-Thursday ones) does not stop a post; the preview points the overlap out instead.
 """
 
 from __future__ import annotations
@@ -283,8 +284,10 @@ def _first_local_day(grid: AvailabilityGrid) -> date:
 class InTheWay:
     """The squad's own sheets over a coming sheet's dates."""
 
-    same_start: AvailabilityGrid | None  # starts the same day: the post is skipped
-    overlapping: tuple[AvailabilityGrid, ...]  # shares some days: the post goes ahead
+    #: Starts the same day, so the post is skipped. One riders can see comes before a draft.
+    same_start: AvailabilityGrid | None
+    #: Share some days; the post goes ahead.
+    overlapping: tuple[AvailabilityGrid, ...]
 
 
 def sheets_in_the_way(
@@ -306,15 +309,16 @@ def sheets_in_the_way(
     start_utc, end_utc, _, _ = template_span_utc(template, first, template.start_time, template.grid_timezone)
     if sheets is None:
         sheets = _other_sheets(schedule).filter(start_date__lte=end_utc, end_date__gte=start_utc)
-    same_start, overlapping = None, []
+    same_start, overlapping = [], []
     for grid in sheets:
         if grid.start_date > end_utc or grid.end_date < start_utc:
             continue
-        if same_start is None and (grid.start_date == start_utc or _first_local_day(grid) == first):
-            same_start = grid
+        if grid.start_date == start_utc or _first_local_day(grid) == first:
+            same_start.append(grid)
         else:
             overlapping.append(grid)
-    return InTheWay(same_start, tuple(overlapping))
+    same_start.sort(key=lambda grid: grid.is_draft)  # stable: oldest first within each
+    return InTheWay(same_start[0] if same_start else None, tuple(overlapping))
 
 
 @dataclass(frozen=True)
@@ -329,6 +333,8 @@ class Upcoming:
     skipped: bool
     #: Title of a sheet the squad already has starting the same day; the post will be skipped.
     duplicate: str = ""
+    #: That sheet is an unpublished draft, so riders would have nothing to answer.
+    duplicate_is_draft: bool = False
     #: Titles of the squad's sheets that share some of its days; it is still posted.
     overlaps: tuple[str, ...] = ()
 
@@ -373,6 +379,7 @@ def upcoming(
                     ),
                     skipped=day == schedule.skip_date,
                     duplicate=in_the_way.same_start.title if in_the_way and in_the_way.same_start else "",
+                    duplicate_is_draft=bool(in_the_way and in_the_way.same_start and in_the_way.same_start.is_draft),
                     overlaps=tuple(grid.title for grid in in_the_way.overlapping) if in_the_way else (),
                 )
             )
@@ -494,12 +501,12 @@ def non_responders(grid: AvailabilityGrid) -> list[User]:
     return [rider for rider in riders if rider.discord_id not in gone]
 
 
-def _dm_captains_about_draft(schedule: AvailabilitySchedule, grid: AvailabilityGrid) -> int:
-    """DM the squad's captains and vice-captains that a draft sheet is waiting for them.
+def _dm_captains(schedule: AvailabilitySchedule, text: str) -> int:
+    """DM the squad's captains and vice-captains, with a link to the squad's availability page.
 
     Args:
         schedule: The schedule.
-        grid: The draft.
+        text: The message; the link is added straight after it.
 
     Returns:
         How many were sent.
@@ -509,12 +516,47 @@ def _dm_captains_about_draft(schedule: AvailabilitySchedule, grid: AvailabilityG
 
     squad = schedule.squad
     path = reverse("events:squad_availability", kwargs={"event_pk": squad.event_id, "squad_pk": squad.pk})
-    message = (
-        f"A draft availability sheet for **{squad.name}** ({squad.event.title}) is ready: {grid.title}.\n"
-        f"Check it and publish it here: {schedule.base_url.rstrip('/')}{path}"
-    )
+    message = f"{text} {schedule.base_url.rstrip('/')}{path}"
     leaders = {user.pk: user for user in [*squad.captains.all(), *squad.vice_captains.all()] if user.discord_id}
     return sum(1 for user in leaders.values() if send_discord_dm(user.discord_id, message))
+
+
+def _skip_for_sheet(
+    schedule: AvailabilitySchedule, day: date, first: date, grid: AvailabilityGrid, now: datetime
+) -> None:
+    """Record that a sheet the squad already has stopped a post.
+
+    When that sheet is still a draft, riders have nothing to answer and the captains may think
+    it went out, so they are DMed too. The post is re-examined every run until ``CATCH_UP``
+    passes; the post day is claimed first so they hear about it once.
+
+    Args:
+        schedule: The schedule.
+        day: The post day.
+        first: The first local day the sheet would have covered.
+        grid: The sheet in the way.
+        now: The current time.
+
+    """
+    already = f"the squad already has {_sheet_label(grid)} starting {first:%a %-d %b}"
+    skipped = f"Skipped the {day:%a %-d %b} sheet: {already}"
+    if not grid.is_draft:
+        _note_once(schedule, f"{skipped}.", now)
+        return
+    _note_once(
+        schedule, f"{skipped}, but it's still a draft, so riders can't see it. Publish it so they can answer.", now
+    )
+    claimed = (
+        AvailabilitySchedule.objects.filter(pk=schedule.pk).exclude(draft_warned_for=day).update(draft_warned_for=day)
+    )
+    if claimed:
+        squad = schedule.squad
+        _dm_captains(
+            schedule,
+            f"This week's availability sheet for **{squad.name}** ({squad.event.title}) wasn't posted,"
+            f" because {already}. That one is still a draft, so riders can't see it.\n"
+            "Publish it here:",
+        )
 
 
 def _post_due_sheet(schedule: AvailabilitySchedule, now: datetime) -> None:
@@ -545,12 +587,7 @@ def _post_due_sheet(schedule: AvailabilitySchedule, now: datetime) -> None:
 
     in_the_way = sheets_in_the_way(schedule, first)
     if in_the_way.same_start:
-        _note_once(
-            schedule,
-            f"Skipped the {day:%a %-d %b} sheet: the squad already has {_sheet_label(in_the_way.same_start)}"
-            f" starting {first:%a %-d %b}.",
-            now,
-        )
+        _skip_for_sheet(schedule, day, first, in_the_way.same_start, now)
         return
     overlap_note = ""
     if in_the_way.overlapping:
@@ -572,7 +609,11 @@ def _post_due_sheet(schedule: AvailabilitySchedule, now: datetime) -> None:
         return  # another run made it a moment ago
 
     if not publish:
-        sent = _dm_captains_about_draft(schedule, grid)
+        sent = _dm_captains(
+            schedule,
+            f"A draft availability sheet for **{squad.name}** ({squad.event.title}) is ready: {grid.title}.\n"
+            "Check it and publish it here:",
+        )
         _note(
             schedule,
             f"Made the draft {_sheet_label(grid)} and DMed {sent} captain{'s' * (sent != 1)}.{overlap_note}",
@@ -593,7 +634,7 @@ def _close_if_due(schedule: AvailabilitySchedule, grid: AvailabilityGrid, now: d
         True when the sheet is (now) past its closing time.
 
     """
-    if schedule.close_after_days is None:
+    if not schedule.close_after_days:  # blank or 0: stays open, as the preview says
         return False
     if now < post_at(schedule, grid.scheduled_for + timedelta(days=schedule.close_after_days)):
         return False

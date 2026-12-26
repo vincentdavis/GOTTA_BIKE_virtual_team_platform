@@ -199,7 +199,14 @@ def test_a_skipped_week_makes_no_sheet(schedule):
 
 
 def _by_hand(
-    squad: Squad, title: str, first: date, *, days: int = 7, start_time: str = "19:00", tz: str = "UTC"
+    squad: Squad,
+    title: str,
+    first: date,
+    *,
+    days: int = 7,
+    start_time: str = "19:00",
+    tz: str = "UTC",
+    status: str = AvailabilityGrid.Status.PUBLISHED,
 ) -> AvailabilityGrid:
     return AvailabilityGrid.objects.create(
         squad=squad,
@@ -210,6 +217,7 @@ def _by_hand(
         end_time="21:00",
         slot_duration=60,
         grid_timezone=tz,
+        status=status,
     )
 
 
@@ -264,6 +272,48 @@ def test_the_skip_note_keeps_naming_the_sheet_that_was_there_first(schedule, squ
         run_schedules(at(FRIDAY, 22))
 
     assert '"First"' in _fresh(schedule).last_note
+
+
+@pytest.mark.django_db
+def test_a_draft_in_the_way_is_named_as_one_and_the_captains_are_told_once(schedule, squad, captain):
+    draft = _by_hand(squad, "All slots", date(2026, 11, 27), status=AvailabilityGrid.Status.DRAFT)
+    captain.discord_id = "9001"
+    captain.save()
+
+    with _post() as send, patch("apps.accounts.discord_service.send_discord_dm", return_value=True) as dm:
+        run_schedules(at(FRIDAY, 18, 5))
+        note = _fresh(schedule).last_note
+        # Another note in between must not make the next run tell them again.
+        AvailabilitySchedule.objects.update(last_note="Reminded 2 riders.")
+        run_schedules(at(FRIDAY, 18, 15))
+
+    assert list(AvailabilityGrid.objects.all()) == [draft]
+    send.assert_not_called()
+    assert note == (
+        'Skipped the Fri 20 Nov sheet: the squad already has "All slots" starting Fri 27 Nov, '
+        "but it's still a draft, so riders can't see it. Publish it so they can answer."
+    )
+    dm.assert_called_once()
+    assert dm.call_args.args[0] == "9001"
+    assert "still a draft" in dm.call_args.args[1]
+    assert dm.call_args.args[1].endswith(
+        f"Publish it here: https://app.example.test/events/{squad.event_id}/squads/{squad.pk}/availability/"
+    )
+
+
+@pytest.mark.django_db
+def test_a_draft_beside_a_published_sheet_worries_nobody(schedule, squad, captain):
+    """Riders have the published one to answer, even though the draft is older."""
+    _by_hand(squad, "Old draft", date(2026, 11, 27), status=AvailabilityGrid.Status.DRAFT)
+    _by_hand(squad, "Open", date(2026, 11, 27))
+    captain.discord_id = "9001"
+    captain.save()
+
+    with _post(), patch("apps.accounts.discord_service.send_discord_dm", return_value=True) as dm:
+        run_schedules(at(FRIDAY, 18, 5))
+
+    dm.assert_not_called()
+    assert _fresh(schedule).last_note.endswith('already has "Open" starting Fri 27 Nov.')
 
 
 @pytest.mark.django_db
@@ -429,6 +479,18 @@ def test_the_sheet_closes_on_time_and_is_not_reminded_about_after(schedule, squa
 
 
 @pytest.mark.django_db
+def test_a_schedule_saved_with_zero_days_leaves_its_sheet_open(schedule):
+    """Schedules saved before the form turned 0 into blank closed each sheet minutes after posting it."""
+    AvailabilitySchedule.objects.update(close_after_days=0)
+
+    with _post():
+        run_schedules(at(FRIDAY, 18, 5))
+        run_schedules(at(FRIDAY, 18, 15))
+
+    assert AvailabilityGrid.objects.get().status == AvailabilityGrid.Status.PUBLISHED
+
+
+@pytest.mark.django_db
 def test_a_sheet_closed_by_hand_gets_no_reminders(schedule, squad, posted, user_model):
     _rider(user_model, "bo", squad, discord_id="1002")
     AvailabilityGrid.objects.filter(pk=posted.pk).update(status=AvailabilityGrid.Status.CLOSED)
@@ -481,6 +543,15 @@ def test_the_preview_says_which_sheets_are_in_the_way(schedule, squad):
         ("", ("Mon to Sun",)),  # Fri 4 - Thu 10 Dec: posted beside it
         ("", ("Mon to Sun",)),  # Fri 11 - Thu 17 Dec
     ]
+
+
+@pytest.mark.django_db
+def test_the_preview_marks_a_draft_in_the_way(schedule, squad):
+    _by_hand(squad, "Same day", date(2026, 11, 27), status=AvailabilityGrid.Status.DRAFT)
+
+    coming = upcoming(schedule, at(FRIDAY, 12), check_sheets=True)
+
+    assert [(u.duplicate, u.duplicate_is_draft) for u in coming] == [("Same day", True), ("", False), ("", False)]
 
 
 # -- The page -----------------------------------------------------------------------------------
@@ -557,6 +628,47 @@ def test_a_reminder_after_closing_is_refused(client, event, squad, template, cap
     assert response.status_code == 200
     assert "remind before then" in response.content.decode()
     assert not AvailabilitySchedule.objects.exists()
+
+
+@pytest.mark.django_db
+def test_closing_after_zero_days_is_saved_as_staying_open(client, event, squad, template, captain):
+    client.force_login(captain)
+    url = reverse("events:availability_schedule", args=[event.pk, squad.pk])
+    response = client.post(
+        url,
+        {
+            "template": template.pk,
+            "weekday": 4,
+            "post_time": "18:00",
+            "schedule_timezone": "Europe/London",
+            "starts_after_days": 7,
+            "reminder_days": ["1", "2"],
+            "close_after_days": 0,
+            "publish_mode": "publish",
+        },
+    )
+
+    assert response.status_code == 302
+    assert AvailabilitySchedule.objects.get(squad=squad).close_after_days is None
+    assert "Stays open" in client.get(url).content.decode()
+
+
+@pytest.mark.django_db
+def test_the_page_says_a_coming_sheet_is_blocked_by_a_draft(client, event, squad, schedule, captain):
+    schedule.not_before = timezone.now()
+    schedule.save()
+    first = upcoming(schedule, timezone.now())[0].first_day
+    draft = _by_hand(squad, "All slots", first, status=AvailabilityGrid.Status.DRAFT)
+    client.force_login(captain)
+    url = reverse("events:availability_schedule", args=[event.pk, squad.pk])
+
+    assert "still a draft, so riders can't see it" in client.get(url).content.decode()
+
+    draft.status = AvailabilityGrid.Status.PUBLISHED
+    draft.save()
+    page = client.get(url).content.decode()
+    assert "All slots" in page
+    assert "still a draft" not in page
 
 
 @pytest.mark.django_db

@@ -2680,13 +2680,15 @@ class AvailabilitySchedule(models.Model):
         schedule_timezone: IANA timezone of ``weekday`` and ``post_time``.
         starts_after_days: Days from posting to the sheet's first day.
         reminder_days: Days after posting on which to remind riders who have not answered.
-        close_after_days: Days after posting to close the sheet; None leaves it open.
+        close_after_days: Days after posting to close the sheet; None (or 0) leaves it open.
         publish_mode: Publish and post, or make a draft and DM the captains.
         skip_date: A post day to skip, set by "Skip next".
         not_before: Posts due before this are never made, so saving or resuming a schedule
             after this week's time has passed waits for next week instead of posting late.
         base_url: The site's address, taken from the page that saved the schedule, for the
             links the job posts (it has no request of its own).
+        draft_warned_for: The post day whose captains were told that an unpublished draft
+            was in the way, so they are told once.
         last_note: What the job last did or why it could not, shown on the schedule page.
         last_note_at: When ``last_note`` was written.
 
@@ -2747,6 +2749,9 @@ class AvailabilitySchedule(models.Model):
     skip_date = models.DateField(null=True, blank=True, help_text="A post day to skip")
     not_before = models.DateTimeField(default=timezone.now, help_text="Posts due before this are not made")
     base_url = models.CharField(max_length=200, blank=True, help_text="The site address used in posted links")
+    draft_warned_for = models.DateField(
+        null=True, blank=True, help_text="The post day whose captains were told a draft was in the way"
+    )
     last_note = models.CharField(max_length=500, blank=True, help_text="What the job last did, or why it could not")
     last_note_at = models.DateTimeField(null=True, blank=True, help_text="When last_note was written")
     updated_by = models.ForeignKey(

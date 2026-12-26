@@ -31,6 +31,10 @@
             <span class="whitespace-nowrap">{{ u.first_day|date:"D j M" }} &ndash; {{ u.last_day|date:"D j M" }}</span>
             {% if u.duplicate %}
             <p class="text-xs">The squad already has &ldquo;{{ u.duplicate }}&rdquo; starting that day.</p>
+            {% if u.duplicate_is_draft %}
+            <p class="text-xs text-warning">It's still a draft, so riders can't see it.
+              <a href="{% url 'events:squad_availability' squad.event_id squad.pk %}" class="link">Publish it</a>.</p>
+            {% endif %}
             {% elif u.overlaps %}
             <p class="text-xs text-warning">Shares days with {% for title in u.overlaps %}&ldquo;{{ title }}&rdquo;{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
             {% endif %}
