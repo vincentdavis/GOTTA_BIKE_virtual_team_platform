@@ -2348,7 +2348,9 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     now = timezone.now()
     schedules_by_squad = {
         schedule.squad_id: schedule
-        for schedule in AvailabilitySchedule.objects.filter(squad__event=event).select_related("template")
+        for schedule in AvailabilitySchedule.objects.filter(squad__event=event).select_related(
+            "template", "squad__event"
+        )
     }
 
     # Attach availability grids (published/closed) grouped by squad
@@ -3988,6 +3990,10 @@ def squad_availability_view(request: HttpRequest, event_pk: int, squad_pk: int) 
             "event": event,
             "squad": squad,
             "availability_grids": availability_grids,
+            # Drafts riders could still be asked about; the page says they can't see them yet.
+            "waiting_drafts": [
+                grid for grid in availability_grids if grid.is_draft and grid.end_date >= timezone.now().date()
+            ],
             "availability_templates": availability_templates,
             "shared_templates": shared_templates,
             # A race series has one sheet of stage times per squad instead of grids.
@@ -5232,6 +5238,9 @@ def _handle_availability_save(
             event_id=event.pk,
             user_id=request.user.id,
         )
+    # The builder goes to the squad's availability page next, which shows this.
+    saved = f'Draft "{grid.title}" saved.' if grid.is_draft else f'"{grid.title}" saved.'
+    messages.success(request, saved)
     return JsonResponse({"id": str(grid.id), "status": "ok"})
 
 

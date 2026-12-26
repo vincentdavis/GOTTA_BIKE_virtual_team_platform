@@ -807,3 +807,208 @@ def test_scheduled_sheets_are_marked_on_the_availability_page(client, event, squ
 
     assert "Made by the posting schedule" in body
     assert "Edit schedule" in body
+
+
+# -- The live guidance on the schedule page ----------------------------------------------------
+
+
+def _form(template, **changes) -> dict:
+    return {
+        "template": template.pk,
+        "weekday": 4,
+        "post_time": "18:00",
+        "schedule_timezone": "Europe/London",
+        "starts_after_days": 7,
+        "reminder_days": ["2", "4"],
+        "close_after_days": 6,
+        "publish_mode": "publish",
+        **changes,
+    }
+
+
+def _part(html: str, element_id: str) -> str:
+    """Read one element's text out of a page or an HTMX response.
+
+    Returns:
+        The text from the element's start to the next section, table or script, spaces collapsed.
+
+    """
+    start = html.index(f'id="{element_id}"')
+    rest = html[html.index(">", start) + 1 :]
+    end = re.search(r"</section>|<div id=|<script|<table", rest)
+    return " ".join(re.sub(r"<[^>]+>", " ", rest[: end.start()] if end else rest).split())
+
+
+@pytest.fixture
+def live(client, event, squad, captain):
+    """Send the schedule form as the page does when a setting changes.
+
+    Returns:
+        A function from form data to the response's HTML.
+
+    """
+    client.force_login(captain)
+    url = reverse("events:availability_schedule_preview", args=[event.pk, squad.pk])
+    return lambda data: client.post(url, data).content.decode()
+
+
+@pytest.mark.django_db
+def test_the_timeline_follows_the_form_before_it_is_saved(live, template):
+    closing = _part(live(_form(template)), "schedule-timeline")
+    assert "posted to the squad's Discord channel" in closing
+    assert "Riders who haven't answered are reminded" in closing
+    assert "It closes. Riders can't answer" in closing
+
+    for blank in ("", "0"):
+        staying = _part(live(_form(template, close_after_days=blank)), "schedule-timeline")
+        assert "Stays open Riders can answer until you close it." in staying
+        assert "It closes" not in staying
+
+    draft = _part(live(_form(template, publish_mode="draft", reminder_days=[])), "schedule-timeline")
+    assert "the captains get a DM to publish it" in draft
+    assert "No reminders" in draft
+    assert not AvailabilitySchedule.objects.exists()
+
+
+@pytest.mark.django_db
+def test_a_squad_with_no_channel_is_told_nothing_is_posted(live, squad, template):
+    Squad.objects.filter(pk=squad.pk).update(discord_channel_id=0)
+
+    timeline = _part(live(_form(template)), "schedule-timeline")
+
+    assert "no Discord channel, so nothing is posted there" in timeline
+    assert "No reminders" in timeline
+
+
+@pytest.mark.django_db
+def test_an_error_is_shown_beside_its_setting_while_editing(live, template):
+    html = live(_form(template, close_after_days=3))
+
+    assert "remind before then" in _part(html, "id_reminder_days_error")
+    assert _part(html, "id_template_error") == ""
+    assert _part(html, "schedule-timeline") == "Fix the setting marked above to see what will happen."
+    assert "Pick a template" not in html
+
+
+@pytest.mark.django_db
+def test_a_template_not_picked_yet_is_not_called_an_error(live, template):
+    html = live({**_form(template), "template": ""})
+
+    assert "Fix" not in html
+    assert _part(html, "schedule-timeline") == "Pick a template to see what will happen."
+
+
+@pytest.mark.django_db
+def test_the_timeline_says_why_a_week_is_passed_over(live, squad, template):
+    probe = AvailabilitySchedule(squad=squad, template=template, not_before=timezone.now(), weekday=4)
+    first, second, _third = upcoming(probe, timezone.now())
+    _by_hand(squad, "All slots", first.first_day, status=AvailabilityGrid.Status.DRAFT)
+
+    timeline = _part(live(_form(template)), "schedule-timeline")
+
+    assert "nothing is posted. “All slots” already covers that week, but it's still a draft" in timeline.replace(
+        "&ldquo;", "“"
+    ).replace("&rdquo;", "”")
+    assert f"The sheet for {second.first_day:%a} {second.first_day.day} {second.first_day:%b}" in timeline
+
+
+@pytest.mark.django_db
+def test_a_schedule_with_no_sheets_left_is_finished(schedule, event):
+    """The last sheet that fits starts on 27 Nov, the event's last day."""
+    event.end_date = date(2026, 11, 27)
+    event.save()
+    schedule = _fresh(schedule)
+
+    assert [u.after_end for u in upcoming(schedule, at(FRIDAY, 12))] == [False, True, True]
+    assert availability_schedules.status(schedule, at(FRIDAY, 12)).state == "active"
+    after = availability_schedules.status(schedule, at(FRIDAY, 19))
+    assert (after.state, after.text) == ("finished", "Finished: the event is ending")
+    assert availability_schedules.next_post(schedule, at(FRIDAY, 19)) is None
+
+
+@pytest.mark.django_db
+def test_the_status_passes_over_weeks_that_already_have_a_sheet(schedule, squad):
+    coming = upcoming(_fresh(schedule), at(FRIDAY, 12))
+    _by_hand(squad, "This week", coming[0].first_day)
+
+    status = availability_schedules.status(_fresh(schedule), at(FRIDAY, 12))
+    assert status.text.startswith(f"Next {coming[1].post_at:%a %-d %b}")
+
+    for u in coming[1:]:
+        _by_hand(squad, "Later", u.first_day)
+    status = availability_schedules.status(_fresh(schedule), at(FRIDAY, 12))
+    assert (status.state, status.text) == ("covered", "Nothing to post: the coming weeks already have sheets")
+
+
+@pytest.mark.django_db
+def test_skip_next_skips_the_post_the_page_names(client, event, squad, schedule, captain):
+    client.force_login(captain)
+    schedule = _fresh(schedule)
+    first, second, _third = upcoming(schedule, timezone.now())
+    _by_hand(squad, "Already here", first.first_day)
+
+    client.post(reverse("events:availability_schedule_action", args=[event.pk, squad.pk]), {"action": "skip"})
+
+    tz = availability_schedules.zone(schedule.schedule_timezone)
+    assert _fresh(schedule).skip_date == second.post_at.astimezone(tz).date()
+
+
+@pytest.mark.django_db
+def test_every_setting_has_a_label_and_help_that_exists(client, event, squad, schedule, captain):
+    client.force_login(captain)
+    page = client.get(reverse("events:availability_schedule", args=[event.pk, squad.pk])).content.decode()
+
+    for name in ("template", "weekday", "post_time", "schedule_timezone", "starts_after_days", "close_after_days"):
+        assert f'<label for="id_{name}"' in page, name
+    helps = re.findall(r'aria-controls="(schedule-help-\w+)"', page)
+    assert len(helps) == 6
+    for help_id in helps:
+        assert page.count(f'id="{help_id}"') == 1
+
+
+# -- Drafts on the availability page ------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_the_availability_page_says_riders_cannot_see_a_draft(client, event, squad, captain):
+    client.force_login(captain)
+    url = reverse("events:squad_availability", args=[event.pk, squad.pk])
+    today = timezone.now().date()
+    _by_hand(squad, "Long gone", today - timedelta(days=30), status=AvailabilityGrid.Status.DRAFT)
+    assert "Riders can't see" not in client.get(url).content.decode()
+
+    draft = _by_hand(squad, "All slots", today, status=AvailabilityGrid.Status.DRAFT)
+    page = client.get(url).content.decode()
+    assert "Riders can't see <strong>All slots</strong> yet" in page
+    assert 'aria-label="Publish All slots"' in page
+
+    draft.status = AvailabilityGrid.Status.PUBLISHED
+    draft.save()
+    page = client.get(url).content.decode()
+    assert "Riders can't see" not in page
+    assert 'aria-label="Publish All slots"' not in page
+
+
+@pytest.mark.django_db
+def test_saving_a_new_sheet_says_it_is_a_draft(client, event, squad, captain):
+    client.force_login(captain)
+    response = client.post(
+        reverse("events:availability_create", args=[event.pk, squad.pk]),
+        {
+            "title": "All slots",
+            "start_date": "2027-01-04",
+            "end_date": "2027-01-10",
+            "start_time": "18:00",
+            "end_time": "21:00",
+            "slot_duration": 30,
+            "grid_timezone": "UTC",
+            "blocked_cells": [],
+            "max_races_question": True,
+            "rest_days_question": False,
+        },
+        content_type="application/json",
+    )
+
+    assert response.status_code == 200, response.content
+    page = client.get(reverse("events:squad_availability", args=[event.pk, squad.pk])).content.decode()
+    assert "Draft &quot;All slots&quot; saved." in page

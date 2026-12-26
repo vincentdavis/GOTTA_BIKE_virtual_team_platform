@@ -108,11 +108,24 @@ def _history(schedule: AvailabilitySchedule) -> list[AvailabilityGrid]:
 
 
 def _preview_context(schedule: AvailabilitySchedule) -> dict:
+    """Work out the coming sheets, for the timeline and the table under it.
+
+    Returns:
+        Template context. ``next_sheet`` is the first that will really be posted, and
+        ``held_back`` the ones before it that won't be.
+
+    """
     now = timezone.now()
     coming = availability_schedules.upcoming(schedule, now, check_sheets=True) if schedule.template_id else []
+    next_sheet = next((u for u in coming if u.posts), None)
+    held_back = coming[: coming.index(next_sheet)] if next_sheet else coming
+    # Nothing follows a week that starts after the event, so saying it once is enough.
+    ends = next((index for index, u in enumerate(held_back) if u.after_end), None)
     return {
         "preview_schedule": schedule,
         "upcoming": coming,
+        "next_sheet": next_sheet,
+        "held_back": held_back if ends is None else held_back[: ends + 1],
         "any_overlap": any(u.overlaps for u in coming),
         "now": now,
         "tz": availability_schedules.zone(schedule.schedule_timezone),
@@ -201,7 +214,9 @@ def availability_schedule_view(request: HttpRequest, event_pk: int, squad_pk: in
 @team_member_required()
 @require_POST
 def availability_schedule_preview_view(request: HttpRequest, event_pk: int, squad_pk: int) -> HttpResponse:
-    """Redraw the "next sheets" preview from the form as it stands, before it is saved.
+    """Redraw the timeline, the coming sheets and any errors from the form, before it is saved.
+
+    A setting nobody has filled in yet is not marked as an error here, only when saving.
 
     Args:
         request: The HTMX request carrying the form.
@@ -209,7 +224,7 @@ def availability_schedule_preview_view(request: HttpRequest, event_pk: int, squa
         squad_pk: The squad primary key.
 
     Returns:
-        The preview partial.
+        The live partial.
 
     """
     loaded = _squad_or_refuse(request, event_pk, squad_pk)
@@ -222,12 +237,18 @@ def availability_schedule_preview_view(request: HttpRequest, event_pk: int, squa
     if form.is_valid():
         draft = form.save(commit=False)
         draft.not_before = timezone.now()
+    errors = form.errors.as_data()
+    field_errors = [
+        (name, [text for error in errors.get(name, []) if error.code != "required" for text in error.messages])
+        for name in form.fields
+    ]
     return render(
         request,
-        "events/_availability_schedule_preview.html",
+        "events/_availability_schedule_live.html",
         {
             "squad": squad,
-            "form_errors": not form.is_valid(),
+            "field_errors": field_errors,
+            "form_errors": any(texts for _name, texts in field_errors),
             **_preview_context(draft or AvailabilitySchedule(squad=squad)),
         },
     )
@@ -272,7 +293,8 @@ def availability_schedule_action_view(request: HttpRequest, event_pk: int, squad
         schedule.save(update_fields=["active", "not_before", "base_url", "updated_at"])
         messages.success(request, "Schedule resumed.")
     elif action == "skip":
-        coming = next((u for u in availability_schedules.upcoming(schedule, now) if not u.skipped), None)
+        # The one the page calls the next post, not a week that is already passed over.
+        coming = next((u for u in availability_schedules.upcoming(schedule, now, check_sheets=True) if u.posts), None)
         if coming is None:
             messages.error(request, "There is no coming post to skip.")
             return back

@@ -1,0 +1,56 @@
+{% load tz %}
+{% comment %}
+  "What will happen": the next sheet the schedule will really post, step by step, above the Save
+  button. Filled from the form as it stands, before it is saved (schedule_views._preview_context).
+
+  Context: preview_schedule, next_sheet, held_back, upcoming, form_errors, tz, squad.
+{% endcomment %}
+{% if form_errors %}
+<p class="text-sm">Fix the setting marked above to see what will happen.</p>
+{% elif not upcoming %}
+<p class="text-sm">Pick a template to see what will happen.</p>
+{% else %}
+{% if preview_schedule.pk and not preview_schedule.active %}
+<p class="text-sm mb-2"><strong>The schedule is paused.</strong> None of this happens until you resume it.</p>
+{% endif %}
+{% for u in held_back %}
+<p class="text-sm mb-2">
+  <strong>{{ u.post_at|timezone:tz|date:"D j M" }}: nothing is posted.</strong>
+  {% if u.after_end %}The sheet would start after the event ends on {{ squad.event.end_date|date:"D j M" }}, so the schedule is finished.
+  {% elif u.skipped %}You asked to skip it.
+  {% elif u.duplicate_is_draft %}&ldquo;{{ u.duplicate }}&rdquo; already covers that week, but it's still a draft, so riders can't see it.
+  <a href="{% url 'events:squad_availability' squad.event_id squad.pk %}" class="link">Publish it</a>.
+  {% else %}&ldquo;{{ u.duplicate }}&rdquo; already covers that week.{% endif %}
+</p>
+{% endfor %}
+{% if next_sheet %}
+{% with u=next_sheet s=preview_schedule %}
+<p class="text-sm mb-2">The sheet for <strong>{{ u.first_day|date:"D j M" }} &ndash; {{ u.last_day|date:"D j M" }}</strong>:</p>
+<ol class="space-y-2 text-sm">
+  <li class="grid sm:grid-cols-[10rem_1fr] sm:gap-3">
+    <strong>{{ u.post_at|timezone:tz|date:"D j M, H:i" }}</strong>
+    <span>{% if s.publish_mode == "draft" %}A draft is made, and the captains get a DM to publish it.
+      {% elif squad.discord_channel_id %}Riders can answer, and it's posted to the squad's Discord channel.
+      {% else %}Riders can answer it on the site. The squad has no Discord channel, so nothing is posted there.{% endif %}</span>
+  </li>
+  {% if u.reminders and squad.discord_channel_id %}
+  <li class="grid sm:grid-cols-[10rem_1fr] sm:gap-3">
+    <strong>{% for reminder in u.reminders %}{{ reminder|timezone:tz|date:"D j M" }}{% if not forloop.last %}, {% endif %}{% endfor %}</strong>
+    <span>Riders who haven't answered are reminded in the channel{% if s.publish_mode == "draft" %}, if it's published by then{% endif %}.</span>
+  </li>
+  {% else %}
+  <li class="grid sm:grid-cols-[10rem_1fr] sm:gap-3"><strong>No reminders</strong><span>Riders who haven't answered aren't chased.</span></li>
+  {% endif %}
+  {% if u.closes_at %}
+  <li class="grid sm:grid-cols-[10rem_1fr] sm:gap-3">
+    <strong>{{ u.closes_at|timezone:tz|date:"D j M, H:i" }}</strong>
+    <span>It closes. Riders can't answer or change their answers after this.</span>
+  </li>
+  {% else %}
+  <li class="grid sm:grid-cols-[10rem_1fr] sm:gap-3"><strong>Stays open</strong><span>Riders can answer until you close it.</span></li>
+  {% endif %}
+</ol>
+<p class="text-xs text-base-content/70 mt-2">Times are {{ tz }}. The same happens every week after that.</p>
+{% endwith %}
+{% endif %}
+{% endif %}

@@ -2,15 +2,15 @@
 {% comment %}
   The schedule page's "Coming sheets" table: the next three posts, what each sheet covers, and
   when its reminders and closing happen. Redrawn by HTMX as the form changes
-  (availability_schedule_preview_view), from the form as it stands, before it is saved.
+  (availability_schedule_preview_view), from the form as it stands, before it is saved. The step
+  by step version of the next one is _schedule_timeline.html.
 {% endcomment %}
 <div id="schedule-preview">
   {% if form_errors %}
-  <p class="text-sm text-warning mb-2">Fix the highlighted fields to update the preview.</p>
-  {% endif %}
-  {% if upcoming %}
+  <p class="text-sm">Fix the setting marked above to see the coming sheets.</p>
+  {% elif upcoming %}
   <div class="overflow-x-auto">
-    <table class="table table-sm">
+    <table class="table table-sm table-cards">
       <thead>
         <tr>
           <th>Posts</th>
@@ -21,45 +21,47 @@
       </thead>
       <tbody>
         {% for u in upcoming %}
-        <tr{% if u.skipped or u.duplicate %} class="text-base-content/50"{% endif %}>
+        <tr{% if not u.posts %} class="text-base-content/70"{% endif %}>
           <td class="whitespace-nowrap">
             {{ u.post_at|timezone:tz|date:"D j M, H:i" }}
             {% if u.skipped %}<span class="badge badge-warning badge-xs ml-1">Skipped</span>
-            {% elif u.duplicate %}<span class="badge badge-warning badge-xs ml-1">Not posted</span>{% endif %}
+            {% elif not u.posts %}<span class="badge badge-warning badge-xs ml-1">Not posted</span>{% endif %}
           </td>
-          <td>
+          <td data-label="Sheet covers"><div>
             <span class="whitespace-nowrap">{{ u.first_day|date:"D j M" }} &ndash; {{ u.last_day|date:"D j M" }}</span>
-            {% if u.duplicate %}
+            {% if u.after_end %}
+            <p class="text-xs">Starts after the event ends on {{ squad.event.end_date|date:"D j M" }}.</p>
+            {% elif u.duplicate %}
             <p class="text-xs">The squad already has &ldquo;{{ u.duplicate }}&rdquo; starting that day.</p>
             {% if u.duplicate_is_draft %}
-            <p class="text-xs text-warning">It's still a draft, so riders can't see it.
+            <p class="text-xs">It's still a draft, so riders can't see it.
               <a href="{% url 'events:squad_availability' squad.event_id squad.pk %}" class="link">Publish it</a>.</p>
             {% endif %}
             {% elif u.overlaps %}
-            <p class="text-xs text-warning">Shares days with {% for title in u.overlaps %}&ldquo;{{ title }}&rdquo;{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
+            <p class="text-xs"><span class="badge badge-warning badge-xs">Overlap</span> Shares days with {% for title in u.overlaps %}&ldquo;{{ title }}&rdquo;{% if not forloop.last %}, {% endif %}{% endfor %}.</p>
             {% endif %}
-          </td>
-          <td>
-            {% for reminder in u.reminders %}{{ reminder|timezone:tz|date:"D j M" }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-base-content/50">None</span>{% endfor %}
-          </td>
-          <td class="whitespace-nowrap">
-            {% if u.closes_at %}{{ u.closes_at|timezone:tz|date:"D j M, H:i" }}{% else %}<span class="text-base-content/50">Stays open</span>{% endif %}
+          </div></td>
+          <td data-label="Reminders"><div>
+            {% if not u.posts %}<span>None</span>{% else %}{% for reminder in u.reminders %}{{ reminder|timezone:tz|date:"D j M" }}{% if not forloop.last %}, {% endif %}{% empty %}<span>None</span>{% endfor %}{% endif %}
+          </div></td>
+          <td class="whitespace-nowrap" data-label="Closes">
+            {% if not u.posts %}&ndash;{% elif u.closes_at %}{{ u.closes_at|timezone:tz|date:"D j M, H:i" }}{% else %}Stays open{% endif %}
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  <p class="text-xs text-base-content/60 mt-1">
+  <p class="text-xs text-base-content/70 mt-1">
     Times are {{ tz }}. Each sheet runs {{ preview_schedule.template.default_length_days }} day{{ preview_schedule.template.default_length_days|pluralize }}, the length set on its template.
   </p>
   {% if any_overlap %}
-  <p class="text-xs text-warning mt-1">
+  <p class="text-xs mt-1">
     A sheet that shares days with one the squad already has is still posted, so riders see both.
     To line the weeks up, change <strong>Sheet starts</strong> so each sheet begins on the same weekday as the squad's own.
   </p>
   {% endif %}
   {% else %}
-  <p class="text-sm text-base-content/60">Pick a template to see the coming sheets.</p>
+  <p class="text-sm">Pick a template to see the coming sheets.</p>
   {% endif %}
 </div>

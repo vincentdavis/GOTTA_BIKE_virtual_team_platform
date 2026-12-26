@@ -43,6 +43,8 @@
         <p class="text-sm text-warning"><strong>No template.</strong> The template this schedule used was deleted. Pick another below.</p>
         {% elif next_post %}
         <p class="text-sm"><strong>Next post:</strong> {{ next_post|timezone:tz|date:"l j M, H:i" }} ({{ tz }})</p>
+        {% else %}
+        <p class="text-sm"><strong>No post is due.</strong> See <a href="#timeline-heading" class="link">What will happen</a>.</p>
         {% endif %}
         {% if schedule.skip_date %}
         <p class="text-sm text-base-content/70">Skipping the sheet due {{ schedule.skip_date|date:"l j M" }}.</p>
@@ -98,71 +100,90 @@
         {% csrf_token %}
         {% if form.non_field_errors %}<div class="alert alert-error text-sm">{{ form.non_field_errors }}</div>{% endif %}
         <div hx-post="{% url 'events:availability_schedule_preview' event.pk squad.pk %}"
-             hx-trigger="change"
+             hx-trigger="change, input delay:500ms" hx-sync="this:replace"
              hx-include="#schedule-form" hx-target="#schedule-preview" hx-swap="outerHTML"
              class="space-y-4">
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Template</legend>
+          <div class="fieldset">
+            <div class="fieldset-legend justify-start"><label for="id_template">Template</label>
+              {% include "events/_schedule_help_button.html" with key="template" name="Template" %}</div>
+            {% include "events/_schedule_help_text.html" with key="template" text="A template is a saved sheet: its length, times, blocked times and questions. Every sheet this schedule posts is made from it. To make a new one, build a sheet and choose Save as Template." %}
             {{ form.template }}
-            {% for error in form.template.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
-            <p class="label whitespace-normal">Each sheet copies this template's times, slots and questions.
-              <a href="{% url 'events:squad_availability' event.pk squad.pk %}" class="link">Manage templates</a></p>
-          </fieldset>
+            {% include "events/_schedule_field_error.html" with name="template" messages_list=form.template.errors %}
+            <p class="label whitespace-normal" id="id_template_helptext"><a href="{% url 'events:squad_availability' event.pk squad.pk %}" class="link">Manage templates</a></p>
+          </div>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Post every</legend>
+          <fieldset class="fieldset" aria-labelledby="legend-post">
+            <legend class="fieldset-legend justify-start"><span id="legend-post">Post every</span>
+              {% include "events/_schedule_help_button.html" with key="post" name="Post every" %}</legend>
+            {% include "events/_schedule_help_text.html" with key="post" text="When the sheet goes out each week, in the timezone you pick here. It goes out within a few minutes of this time. The times on the sheet come from the template, not from here." %}
             <div class="flex flex-wrap items-center gap-2">
+              <label for="id_weekday" class="sr-only">Day</label>
               {{ form.weekday }}
-              <span class="text-sm">at</span>
+              <label for="id_post_time" class="text-sm">at<span class="sr-only"> this time</span></label>
               {{ form.post_time }}
             </div>
-            {% for error in form.weekday.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
-            {% for error in form.post_time.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
+            {% include "events/_schedule_field_error.html" with name="weekday" messages_list=form.weekday.errors %}
+            {% include "events/_schedule_field_error.html" with name="post_time" messages_list=form.post_time.errors %}
+            <label for="id_schedule_timezone" class="sr-only">Timezone</label>
             {{ form.schedule_timezone }}
-            <p class="label whitespace-normal">Posts go out within a few minutes of this time.</p>
+            {% include "events/_schedule_field_error.html" with name="schedule_timezone" messages_list=form.schedule_timezone.errors %}
           </fieldset>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Sheet starts</legend>
+          <div class="fieldset">
+            <div class="fieldset-legend justify-start"><label for="id_starts_after_days">Sheet starts</label>
+              {% include "events/_schedule_help_button.html" with key="starts" name="Sheet starts" %}</div>
+            {% include "events/_schedule_help_text.html" with key="starts" text="The first day riders answer for, counted from the day it posts. For example, a sheet posted on a Friday with 10 here starts on the Monday after next." %}
             <div class="flex flex-wrap items-center gap-2">
               {{ form.starts_after_days }}
               <span class="text-sm">days after posting</span>
             </div>
-            {% for error in form.starts_after_days.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
-            <p class="label whitespace-normal">A sheet that would start after the event ends ({{ event.end_date|date:"D j M Y" }}) is never posted.</p>
-          </fieldset>
+            {% include "events/_schedule_field_error.html" with name="starts_after_days" messages_list=form.starts_after_days.errors %}
+            <p class="label whitespace-normal" id="id_starts_after_days_helptext">A sheet that would start after the event ends ({{ event.end_date|date:"D j M Y" }}) is never posted.</p>
+          </div>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Remind riders who haven't answered</legend>
+          <fieldset class="fieldset" aria-labelledby="legend-remind">
+            <legend class="fieldset-legend justify-start"><span id="legend-remind">Remind riders who haven't answered</span>
+              {% include "events/_schedule_help_button.html" with key="remind" name="Reminders" %}</legend>
+            {% include "events/_schedule_help_text.html" with key="remind" text="Each reminder goes to the squad's Discord channel at the posting time, and mentions only the riders who haven't answered. If everyone has answered, nothing is posted." %}
             <div class="flex flex-wrap gap-2" id="reminder-days">
               {% for choice in form.reminder_days %}
               <label class="flex items-center gap-1.5 rounded-field border border-base-content/20 px-2 py-1 text-sm cursor-pointer has-[:checked]:border-primary has-[:checked]:bg-primary/10">
                 {{ choice.tag }}
-                <span>+{{ choice.data.value }} <span class="text-base-content/60" data-reminder-weekday="{{ choice.data.value }}"></span></span>
+                <span>+{{ choice.data.value }} <span class="text-base-content/70" data-reminder-weekday="{{ choice.data.value }}"></span></span>
               </label>
               {% endfor %}
             </div>
-            {% for error in form.reminder_days.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
-            <p class="label whitespace-normal">Days after posting, at the posting time. Each reminder is posted in the squad's channel and mentions only those riders.</p>
+            {% include "events/_schedule_field_error.html" with name="reminder_days" messages_list=form.reminder_days.errors %}
+            <p class="label whitespace-normal" id="id_reminder_days_helptext">Days after posting.</p>
           </fieldset>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Close the sheet</legend>
+          <div class="fieldset">
+            <div class="fieldset-legend justify-start"><label for="id_close_after_days">Close the sheet</label>
+              {% include "events/_schedule_help_button.html" with key="close" name="Close the sheet" %}</div>
+            {% include "events/_schedule_help_text.html" with key="close" text="Once a sheet closes, riders can't answer or change their answers, and it can't be opened again. Leave this blank unless you need answers in by a set day." %}
             <div class="flex flex-wrap items-center gap-2">
               {{ form.close_after_days }}
               <span class="text-sm">days after posting</span>
             </div>
-            {% for error in form.close_after_days.errors %}<p class="text-error text-sm">{{ error }}</p>{% endfor %}
-            <p class="label whitespace-normal">Leave blank, or enter 0, to keep it open until you close it.</p>
-          </fieldset>
+            {% include "events/_schedule_field_error.html" with name="close_after_days" messages_list=form.close_after_days.errors %}
+            <p class="label whitespace-normal" id="id_close_after_days_helptext">Leave blank, or enter 0, to keep it open until you close it.</p>
+          </div>
 
-          <fieldset class="fieldset">
-            <legend class="fieldset-legend">Each sheet</legend>
+          <fieldset class="fieldset" aria-labelledby="legend-mode">
+            <legend class="fieldset-legend justify-start"><span id="legend-mode">Each sheet</span>
+              {% include "events/_schedule_help_button.html" with key="mode" name="Each sheet" %}</legend>
+            {% include "events/_schedule_help_text.html" with key="mode" text="Publish it, and riders can answer straight away. Make a draft, and riders can't see it until a captain publishes it, so use that only if you want to check each sheet first." %}
             {% for radio in form.publish_mode %}
             <label class="flex items-center gap-2 text-sm cursor-pointer">{{ radio.tag }} {{ radio.choice_label }}</label>
             {% endfor %}
+            {% include "events/_schedule_field_error.html" with name="publish_mode" messages_list=form.publish_mode.errors %}
           </fieldset>
         </div>
+
+        <section class="bg-base-300 rounded-box p-4" aria-labelledby="timeline-heading">
+          <h4 id="timeline-heading" class="font-semibold mb-2">What will happen</h4>
+          <div id="schedule-timeline" aria-live="polite">{% include "events/_schedule_timeline.html" with form_errors=form.errors %}</div>
+        </section>
 
         <div class="flex flex-wrap items-center gap-3">
           <button type="submit" class="btn btn-primary btn-sm">{% if schedule %}Save changes{% else %}Start schedule{% endif %}</button>
@@ -187,7 +208,7 @@
     <div class="card-body">
       <h3 class="card-title text-lg">Sheets this schedule made</h3>
       <div class="overflow-x-auto">
-        <table class="table table-sm">
+        <table class="table table-sm table-cards">
           <thead>
             <tr>
               <th>Sheet</th>
@@ -201,14 +222,14 @@
             {% for grid in history %}
             <tr>
               <td><a href="{% url 'events:availability_results' event.pk squad.pk grid.pk %}" class="link link-hover">{{ grid.title }}</a></td>
-              <td class="whitespace-nowrap">{{ grid.scheduled_for|date:"D j M" }}</td>
-              <td>
+              <td class="whitespace-nowrap" data-label="Posted">{{ grid.scheduled_for|date:"D j M" }}</td>
+              <td data-label="Status">
                 {% if grid.is_draft %}<span class="badge badge-ghost badge-sm">Draft</span>
                 {% elif grid.is_published %}<span class="badge badge-success badge-sm">Open</span>
                 {% else %}<span class="badge badge-neutral badge-sm">Closed</span>{% endif %}
               </td>
-              <td class="text-right tabular-nums">{{ grid.answered }}</td>
-              <td>{% for day in grid.reminders_sent %}+{{ day }}{% if not forloop.last %}, {% endif %}{% empty %}<span class="text-base-content/50">None</span>{% endfor %}</td>
+              <td class="text-right tabular-nums" data-label="Answered">{{ grid.answered }}</td>
+              <td data-label="Reminders sent"><span>{% for day in grid.reminders_sent %}+{{ day }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}</span></td>
             </tr>
             {% endfor %}
           </tbody>
@@ -234,5 +255,14 @@
     weekday.addEventListener("change", label);
     label();
   })();
+
+  // The "?" buttons open and close the help under their setting.
+  document.querySelectorAll("[data-schedule-help]").forEach((button) => {
+    const help = document.getElementById(button.getAttribute("aria-controls"));
+    button.addEventListener("click", () => {
+      help.hidden = !help.hidden;
+      button.setAttribute("aria-expanded", String(!help.hidden));
+    });
+  });
 </script>
 {% endblock %}

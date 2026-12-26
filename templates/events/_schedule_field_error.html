@@ -1,0 +1,12 @@
+{% comment %}
+  A schedule setting's error, announced when it appears. The live preview refills it as the form
+  changes, so its container is always on the page. The id is the one Django's aria-describedby
+  points at.
+
+  Context: name - the field's name; messages_list - its errors; oob - True in an HTMX response.
+{% endcomment %}
+<div id="id_{{ name }}_error" aria-live="polite"{% if oob %} hx-swap-oob="innerHTML"{% endif %}>
+  {% for message in messages_list %}
+  <p class="flex flex-wrap items-center gap-2 text-sm font-medium"><span class="badge badge-error badge-sm">Fix this</span> {{ message }}</p>
+  {% endfor %}
+</div>

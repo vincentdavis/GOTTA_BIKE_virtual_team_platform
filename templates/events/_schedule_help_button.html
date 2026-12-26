@@ -1,0 +1,8 @@
+{% comment %}
+  The "?" beside a schedule setting. Opens the matching _schedule_help_text.html below it; a tap
+  rather than a hover tooltip, because phones have no hover. Toggled by the script on the page.
+
+  Context: key - matches the help text's key; name - the setting's name, for screen readers.
+{% endcomment %}
+<button type="button" class="btn btn-xs btn-circle" data-schedule-help
+        aria-expanded="false" aria-controls="schedule-help-{{ key }}" aria-label="Help: {{ name }}">?</button>

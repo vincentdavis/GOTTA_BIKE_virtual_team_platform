@@ -1,0 +1,7 @@
+{% comment %}
+  What a change to the schedule form redraws (availability_schedule_preview_view): the "Coming
+  sheets" table it targets, plus the timeline and each setting's error out of band.
+{% endcomment %}
+{% include "events/_availability_schedule_preview.html" %}
+<div id="schedule-timeline" hx-swap-oob="innerHTML">{% include "events/_schedule_timeline.html" %}</div>
+{% for name, messages_list in field_errors %}{% include "events/_schedule_field_error.html" with oob=True %}{% endfor %}

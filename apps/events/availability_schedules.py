@@ -337,6 +337,18 @@ class Upcoming:
     duplicate_is_draft: bool = False
     #: Titles of the squad's sheets that share some of its days; it is still posted.
     overlaps: tuple[str, ...] = ()
+    #: It would start after the event ends, so it is never posted.
+    after_end: bool = False
+
+    @property
+    def posts(self) -> bool:
+        """Say whether a sheet will really go out.
+
+        Returns:
+            False for a week that is skipped, already has a sheet, or starts after the event.
+
+        """
+        return not (self.skipped or self.duplicate or self.after_end)
 
 
 def upcoming(
@@ -348,8 +360,7 @@ def upcoming(
         schedule: The schedule.
         now: The current time.
         count: How many to list.
-        check_sheets: Also look for the squad's own sheets in each one's way (one query);
-            the preview does, the squad cards don't.
+        check_sheets: Also look for the squad's own sheets in each one's way (one query).
 
     Returns:
         Up to ``count`` coming posts, earliest first; a skipped one is listed and marked.
@@ -381,6 +392,7 @@ def upcoming(
                     duplicate=in_the_way.same_start.title if in_the_way and in_the_way.same_start else "",
                     duplicate_is_draft=bool(in_the_way and in_the_way.same_start and in_the_way.same_start.is_draft),
                     overlaps=tuple(grid.title for grid in in_the_way.overlapping) if in_the_way else (),
+                    after_end=bool(span and span[0] > schedule.squad.event.end_date),
                 )
             )
         day += timedelta(days=7)
@@ -388,26 +400,26 @@ def upcoming(
 
 
 def next_post(schedule: AvailabilitySchedule, now: datetime) -> datetime | None:
-    """When the schedule next posts a sheet, skipping a skipped week.
+    """When the schedule next posts a sheet, passing over the weeks it won't.
 
     Args:
         schedule: The schedule.
         now: The current time.
 
     Returns:
-        The time, or None while it is paused or has no template.
+        The time, or None while it is paused, has no template, or won't post in the coming weeks.
 
     """
     if not schedule.active or schedule.template_id is None:
         return None
-    return next((u.post_at for u in upcoming(schedule, now) if not u.skipped), None)
+    return next((u.post_at for u in upcoming(schedule, now, check_sheets=True) if u.posts), None)
 
 
 @dataclass(frozen=True)
 class Status:
     """A schedule's state in a few words, for the squad cards and the availability page."""
 
-    state: str  # "active", "paused" or "needs_template"
+    state: str  # "active", "paused", "needs_template", "finished" or "covered"
     text: str
 
 
@@ -426,10 +438,15 @@ def status(schedule: AvailabilitySchedule | None, now: datetime) -> Status | Non
         return None
     if not schedule.active:
         return Status("paused", "Paused")
-    when = next_post(schedule, now)
-    if when is None:
+    if schedule.template_id is None:
         return Status("needs_template", "Needs a template")
-    local = when.astimezone(zone(schedule.schedule_timezone))
+    coming = upcoming(schedule, now, check_sheets=True)
+    posting = next((u for u in coming if u.posts), None)
+    if posting is None and any(u.after_end for u in coming):
+        return Status("finished", "Finished: the event is ending")
+    if posting is None:
+        return Status("covered", "Nothing to post: the coming weeks already have sheets")
+    local = posting.post_at.astimezone(zone(schedule.schedule_timezone))
     return Status("active", f"Next {local:%a %-d %b %H:%M %Z}")
 
 

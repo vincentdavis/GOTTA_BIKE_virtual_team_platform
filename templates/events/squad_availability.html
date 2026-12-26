@@ -10,9 +10,19 @@
       <h2 class="card-title text-2xl mb-1">Manage Availability</h2>
       <p class="text-sm text-base-content/70 mb-4">{{ squad.name }} &mdash; {{ event.title }}</p>
 
+      {# Riders can't see a draft, and nothing else on the page says so. #}
+      {% if waiting_drafts %}
+      <div role="alert" class="alert alert-warning text-sm mb-3">
+        <span>
+          {% if waiting_drafts|length == 1 %}Riders can't see <strong>{{ waiting_drafts.0.title }}</strong> yet. It's a draft, so publish it when you want them to answer.
+          {% else %}Riders can't see your {{ waiting_drafts|length }} drafts yet. Publish each one when you want them to answer.{% endif %}
+        </span>
+      </div>
+      {% endif %}
+
       {% if availability_grids %}
       <div class="overflow-x-auto">
-        <table class="table table-sm">
+        <table class="table table-sm table-cards">
           <thead>
             <tr>
               <th>Title</th>
@@ -25,12 +35,12 @@
           <tbody>
             {% for grid in availability_grids %}
             <tr>
-              <td class="font-medium">
+              <td class="font-medium"><div>
                 {{ grid.title }}
                 {% if grid.schedule_id %}<span class="badge badge-info badge-xs ml-1" title="Made by the posting schedule">Auto</span>{% endif %}
-              </td>
-              <td class="text-sm">{{ grid.start_date|date:"M j" }} &mdash; {{ grid.end_date|date:"M j" }}</td>
-              <td class="text-sm">
+              </div></td>
+              <td class="text-sm" data-label="Dates">{{ grid.start_date|date:"M j" }} &mdash; {{ grid.end_date|date:"M j" }}</td>
+              <td class="text-sm" data-label="Responses">
                 <div class="flex items-center gap-1">
                   <span>{{ grid.response_count }}</span>
                   {% if grid.is_published or grid.is_closed %}
@@ -44,16 +54,20 @@
                   {% endif %}
                 </div>
               </td>
-              <td>
+              <td data-label="Status">
                 {% if grid.is_draft %}
-                <span class="badge badge-ghost badge-sm">Draft</span>
+                <span class="badge badge-warning badge-sm">Draft</span>
                 {% elif grid.is_published %}
                 <span class="badge badge-success badge-sm">Published</span>
                 {% elif grid.is_closed %}
                 <span class="badge badge-neutral badge-sm">Closed</span>
                 {% endif %}
               </td>
-              <td class="text-right">
+              <td class="text-right" data-label="Actions"><div>
+                {% if grid.is_draft %}
+                <button type="button" class="btn btn-sm btn-neutral" aria-label="Publish {{ grid.title }}"
+                        onclick="document.getElementById('publish-modal-{{ grid.pk }}').showModal()">Publish</button>
+                {% endif %}
                 {# Actions menu — gear icon opens a dropdown of grid actions. #}
                 <button type="button" class="btn btn-ghost btn-xs btn-circle"
                         popovertarget="grid-actions-{{ grid.pk }}" style="anchor-name:--gear-grid-{{ grid.pk }}"
@@ -72,9 +86,7 @@
                   {% if not grid.is_closed %}
                   <li><a href="{% if grid.is_series %}{% url 'events:series_sheet' event.pk squad.pk %}{% else %}{% url 'events:availability_edit' event.pk squad.pk grid.pk %}{% endif %}">{% if grid.is_series %}Edit stage times{% else %}Edit{% endif %}</a></li>
                   {% endif %}
-                  {% if grid.is_draft %}
-                  <li><button type="button" onclick="document.getElementById('publish-modal-{{ grid.pk }}').showModal()">Publish</button></li>
-                  {% elif grid.is_published %}
+                  {% if grid.is_published %}
                   {% comment %}
                     Re-post re-sends the publish announcement as a reminder -- same channel,
                     same role ping, same link. Hidden without a Discord channel because there
@@ -104,7 +116,7 @@
                 </form>
                 {% if squad.discord_channel_id and not grid.in_notify_cooldown %}
                 <dialog id="repost-modal-{{ grid.pk }}" class="modal">
-                  <div class="modal-box">
+                  <div class="modal-box text-left">
                     <h3 class="font-bold text-lg">Re-post "{{ grid.title|default:'Availability Grid' }}"?</h3>
                     <p class="py-2 text-sm">
                       Posts a reminder to the squad's Discord channel with a link to this sheet
@@ -138,7 +150,7 @@
 
                 {% if grid.is_draft %}
                 <dialog id="publish-modal-{{ grid.pk }}" class="modal">
-                  <div class="modal-box">
+                  <div class="modal-box text-left">
                     <h3 class="font-bold text-lg">Publish "{{ grid.title|default:'Availability Grid' }}"?</h3>
                     <p class="py-2 text-sm">
                       Riders will be able to respond once published. You can optionally notify the squad in
@@ -171,7 +183,7 @@
                 {% endif %}
 
                 <dialog id="copy-modal-{{ grid.pk }}" class="modal">
-                  <div class="modal-box">
+                  <div class="modal-box text-left">
                     <h3 class="font-bold text-lg">Copy "{{ grid.title|default:'Availability Grid' }}"</h3>
                     <p class="py-2 text-sm">
                       Creates a new <strong>draft</strong> grid with the same times, duration, timezone, and
@@ -206,7 +218,7 @@
                   </div>
                   <form method="dialog" class="modal-backdrop"><button>close</button></form>
                 </dialog>
-              </td>
+              </div></td>
             </tr>
             {% endfor %}
           </tbody>
@@ -239,7 +251,7 @@
       </p>
       {% if availability_templates %}
       <div class="overflow-x-auto">
-        <table class="table table-sm">
+        <table class="table table-sm table-cards">
           <thead>
             <tr>
               <th>Name</th>
@@ -254,12 +266,12 @@
                 {{ t.name }}
                 {% if t.shared %}<span class="badge badge-success badge-sm ml-1">Shared</span>{% endif %}
               </td>
-              <td class="text-sm text-base-content/70">
+              <td class="text-sm text-base-content/70 cell-block" data-label="Configuration"><div>
                 {{ t.start_time }}&ndash;{{ t.end_time }} {{ t.grid_timezone }} &middot;
                 {{ t.slot_duration }}m slots &middot; {{ t.default_length_days }} day{{ t.default_length_days|pluralize }}
                 {% if t.max_races_question %} &middot; max-races{% endif %}{% if t.rest_days_question %} &middot; rest-days{% endif %}
-              </td>
-              <td class="text-right">
+              </div></td>
+              <td class="text-right" data-label="Actions"><div>
                 {# Actions menu — gear icon opens a dropdown of template actions. #}
                 <button type="button" class="btn btn-ghost btn-xs btn-circle"
                         popovertarget="template-actions-{{ t.pk }}" style="anchor-name:--gear-tmpl-{{ t.pk }}"
@@ -286,7 +298,7 @@
                 </form>
 
                 <dialog id="use-template-{{ t.pk }}" class="modal">
-                  <div class="modal-box">
+                  <div class="modal-box text-left">
                     <h3 class="font-bold text-lg">Use template "{{ t.name }}"</h3>
                     <p class="py-2 text-sm">
                       Creates a new <strong>draft</strong> grid spanning
@@ -308,7 +320,7 @@
                   </div>
                   <form method="dialog" class="modal-backdrop"><button>close</button></form>
                 </dialog>
-              </td>
+              </div></td>
             </tr>
             {% endfor %}
           </tbody>
@@ -343,7 +355,7 @@
                         onclick="document.getElementById('use-shared-{{ t.pk }}').showModal()">Use</button>
 
                 <dialog id="use-shared-{{ t.pk }}" class="modal">
-                  <div class="modal-box">
+                  <div class="modal-box text-left">
                     <h3 class="font-bold text-lg">Use "{{ t.name }}"</h3>
                     <p class="text-sm text-base-content/60 mb-2">Shared by {{ t.squad.name }}</p>
                     {# A borrowed template keeps the other squad's clock. #}
