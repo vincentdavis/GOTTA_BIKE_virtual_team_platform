@@ -990,6 +990,34 @@ def test_the_availability_page_says_riders_cannot_see_a_draft(client, event, squ
 
 
 @pytest.mark.django_db
+def test_every_field_in_the_dialogs_has_its_own_label(client, event, squad, template, captain):
+    today = timezone.now().date()
+    other = Squad.objects.create(event=event, name="Lenders")
+    times = {"start_time": "19:00", "end_time": "21:00", "grid_timezone": "Europe/London", "slot_duration": 60}
+    for number in (1, 2):
+        _by_hand(squad, f"Sheet {number}", today + timedelta(days=7 * number))
+        AvailabilityGridTemplate.objects.create(squad=squad, name=f"Ours {number}", **times)
+        AvailabilityGridTemplate.objects.create(squad=other, name=f"Theirs {number}", shared=True, **times)
+    client.force_login(captain)
+    page = client.get(reverse("events:squad_availability", args=[event.pk, squad.pk])).content.decode()
+
+    names = []
+    for dialog in re.findall(r"<dialog .*?</dialog>", page, re.DOTALL):
+        for field in re.findall(r"<(?:input|select|textarea)\b[^>]*>", dialog):
+            if 'type="hidden"' in field:
+                continue
+            field_id = re.search(r'\bid="([^"]+)"', field)
+            assert field_id, field
+            assert page.count(f'id="{field_id[1]}"') == 1, field
+            assert dialog.count(f'<label for="{field_id[1]}"') == 1, field
+            names.append(re.search(r'\bname="([^"]+)"', field)[1])
+    # Two sheets to copy, three templates of the squad's own, and two borrowed ones.
+    assert sorted(names) == sorted(
+        ["start_date", "end_date"] * 2 + ["start_date"] * 3 + ["start_date", "start_time", "grid_timezone"] * 2
+    )
+
+
+@pytest.mark.django_db
 def test_saving_a_new_sheet_says_it_is_a_draft(client, event, squad, captain):
     client.force_login(captain)
     response = client.post(
