@@ -28,12 +28,16 @@ class PrivateNetworkAwareSecurityMiddleware(SecurityMiddleware):
     those requests carry the bot API key, which would then travel in clear text. Matching on
     the host keeps the exemption to traffic that never touched the internet.
 
+    Railway's deploy health check is let through the same way, on ``/healthz`` only. It also
+    arrives as plain HTTP, and Railway counts anything but a 2xx as "not ready": a redirect
+    here would fail every deploy.
+
     Only the redirect is skipped. Everything else SecurityMiddleware does, including the
     response headers, is untouched, because those are applied on the way out.
     """
 
     def process_request(self, request: HttpRequest) -> HttpResponse | None:
-        """Skip the HTTPS redirect when the request came in over the private network.
+        """Skip the HTTPS redirect for the private network and Railway's health check.
 
         Args:
             request: The incoming request.
@@ -46,5 +50,7 @@ class PrivateNetworkAwareSecurityMiddleware(SecurityMiddleware):
         if private_domain:
             host, _port = split_domain_port(request.get_host())
             if host == private_domain:
+                return None
+            if host == settings.RAILWAY_HEALTHCHECK_HOST and request.path == "/healthz":
                 return None
         return super().process_request(request)

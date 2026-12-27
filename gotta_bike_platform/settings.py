@@ -61,6 +61,12 @@ RAILWAY_PRIVATE_DOMAIN = os.environ.get("RAILWAY_PRIVATE_DOMAIN", "").strip()
 if RAILWAY_PRIVATE_DOMAIN and RAILWAY_PRIVATE_DOMAIN not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(RAILWAY_PRIVATE_DOMAIN)
 
+# Railway asks /healthz whether a new deploy is ready, and keeps the old one serving until it
+# answers 200. Those requests carry this hostname, so refusing it would fail every deploy.
+RAILWAY_HEALTHCHECK_HOST = "healthcheck.railway.app"
+if RAILWAY_PRIVATE_DOMAIN and RAILWAY_HEALTHCHECK_HOST not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RAILWAY_HEALTHCHECK_HOST)
+
 INTERNAL_IPS = config.internal_ips
 
 TAILWIND_APP_NAME = "theme"
@@ -1314,6 +1320,7 @@ CONSTANCE_CONFIG_FIELDSETS = {
 # -----------------------------------------------------------------------------
 # Logfire Instrumentation (must be at the end after Django is fully configured)
 # -----------------------------------------------------------------------------
-logfire.instrument_django()
+# /healthz is left out: Railway asks it over and over for as long as the site is up.
+logfire.instrument_django(excluded_urls="/healthz")
 logfire.instrument_httpx()
 logfire.info("Django settings loaded", environment=config.logfire_environment)

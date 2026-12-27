@@ -340,7 +340,7 @@ Mount points — read each app's `urls.py` for the full pattern list:
 - `/m/` — single-use magic login links (see Apps section)
 - `/ttt/`, `/ladder/`, `/routes/` — TTT planner, ladder planner, routes reference (see Routes Reference Page)
 - `/user/zauth/` — `apps.zwift.urls` (Zwift OAuth connect/disconnect)
-- `/healthz` — public JSON status/version probe
+- `/healthz` — public JSON status/version probe. Railway's deploy health check: a new version only takes over once this answers 200, and Railway keeps asking afterwards, restarting the app if it stops answering. Keep it free of database and network calls
 - `/status/` — `apps.site_status.urls`, any signed-in user (see Status Page)
 
 Non-obvious gates / behavior not visible from the URL pattern alone:

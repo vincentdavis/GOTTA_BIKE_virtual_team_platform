@@ -137,6 +137,7 @@ def test_the_railway_private_domain_is_allowed_automatically():
     assert _allowed_hosts_with("coalitionapp.railway.internal") == [
         "app.coalitionracing.com",
         "coalitionapp.railway.internal",
+        "healthcheck.railway.app",
     ]
 
 
@@ -234,3 +235,39 @@ class TestPrivateNetworkSslRedirect:
         ):
             response = self._middleware().process_request(self._request(self.PRIVATE))
         assert response is not None and response.status_code in (301, 302)
+
+
+@pytest.mark.django_db
+class TestRailwayHealthcheck:
+    """Railway's health check must get a 200 from /healthz, or no deploy goes live.
+
+    It arrives as plain HTTP with its own hostname, so both the host check and the HTTPS
+    redirect stand in its way.
+    """
+
+    HOST = "healthcheck.railway.app"
+
+    @pytest.fixture(autouse=True)
+    def _on_railway(self, settings):
+        settings.SECURE_SSL_REDIRECT = True
+        settings.RAILWAY_PRIVATE_DOMAIN = "coalitionapp.railway.internal"
+        settings.ALLOWED_HOSTS = ["app.coalitionracing.com", "coalitionapp.railway.internal", self.HOST]
+
+    @pytest.mark.parametrize("host", [HOST, f"{HOST}:8080"])
+    def test_it_is_answered(self, client, host):
+        """Plain HTTP with Railway's hostname, with or without the port, is a 200."""
+        response = client.get("/healthz", headers={"host": host})
+        assert response.status_code == 200
+        assert response.json()["status"] == "ok"
+
+    def test_no_other_page_skips_https_for_that_host(self, client):
+        """The exemption covers /healthz and nothing else."""
+        response = client.get("/about/", headers={"host": self.HOST})
+        assert response.status_code == 301
+        assert response["Location"].startswith("https://")
+
+    def test_the_public_address_is_still_sent_to_https(self, client):
+        """A visitor asking for /healthz over HTTP is redirected as before."""
+        response = client.get("/healthz", headers={"host": "app.coalitionracing.com"})
+        assert response.status_code == 301
+        assert response["Location"] == "https://app.coalitionracing.com/healthz"
