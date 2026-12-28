@@ -183,6 +183,52 @@ def test_a_failed_send_leaves_the_warning_owed(rider):
 
 @pytest.mark.django_db
 @override_config(EXPIRE_WARNING_DAYS="[15, 7, 3, 1, 0]")
+def test_a_failed_send_keeps_what_was_warned_before(rider):
+    """Undoing the stamp restores the earlier warning, so the 15-day one is not sent again."""
+    record = _record(rider, days_left=7)
+    record.last_warned_at = timezone.now().date() - timedelta(days=8)
+    record.last_warned_threshold = 15
+    record.save(update_fields=["last_warned_at", "last_warned_threshold"])
+
+    with patch("apps.team.tasks.send_discord_dm", return_value=False), patch("apps.team.tasks.time.sleep"):
+        warn_expiring_verifications.func()
+
+    after = RaceReadyRecord.objects.get(pk=record.pk)
+    assert (after.last_warned_at, after.last_warned_threshold) == (record.last_warned_at, 15)
+
+
+@pytest.mark.django_db
+@override_config(EXPIRE_WARNING_DAYS="[15, 7, 3, 1, 0]")
+def test_two_runs_at_once_warn_each_rider_once(rider, user_model):
+    """During a deploy the old and new versions both run this job.
+
+    The second run starts while the first is sending its first DM, so both have read the same
+    riders as owed a warning, and both reach the one the first run has not got to yet.
+    """
+    other = user_model.objects.create_user(
+        username="other", email="other@example.test", discord_id="777002",
+        first_name="Bo", last_name="Two",
+    )
+    _record(rider, days_left=15)
+    _record(other, days_left=15)
+    sent = []
+    results = []
+
+    def _fake(discord_id, message):
+        sent.append(discord_id)
+        if len(sent) == 1:
+            results.append(warn_expiring_verifications.func())
+        return True
+
+    with patch("apps.team.tasks.send_discord_dm", side_effect=_fake), patch("apps.team.tasks.time.sleep"):
+        results.append(warn_expiring_verifications.func())
+
+    assert sorted(sent) == ["777001", "777002"], "one DM each, whichever run sends it"
+    assert [result["warnings_sent"] for result in results] == [1, 1]
+
+
+@pytest.mark.django_db
+@override_config(EXPIRE_WARNING_DAYS="[15, 7, 3, 1, 0]")
 def test_one_riders_exception_does_not_abandon_the_rest(user_model):
     """The loop had no guard, so an unhandled send error skipped every rider after it.
 

@@ -730,6 +730,22 @@ def warn_expiring_verifications(days: int | list[int] | None = None, dry_run: bo
             lines.append("Please submit a new verification record to maintain your Race Ready status.")
             message = "\n".join(lines)
 
+            # Stamped BEFORE sending, and only while the record still reads as it did in the
+            # scan. During a deploy the old and new versions both run this job for a while, and
+            # stamping afterwards let both send the same warning.
+            #
+            # Stamping the threshold, not just the date, is what makes a later run a catch-up
+            # rather than a duplicate: it records WHICH warning this rider has had, so the next
+            # run serves the next one down and never repeats this one.
+            before = {
+                "last_warned_at": record.last_warned_at,
+                "last_warned_threshold": record.last_warned_threshold,
+            }
+            stamp = {"last_warned_at": today, "last_warned_threshold": due}
+            if not RaceReadyRecord.objects.filter(pk=record.pk, **before).update(**stamp):
+                logfire.info("Expiring verification DM left to another run", record_id=record.pk, threshold=due)
+                continue
+
             # One rider must not cost the rest of the batch their only warning. send_discord_dm
             # returns False for handled errors, but an unhandled one (a DNS failure, a bad
             # token) previously aborted the loop, skipping every rider after this point --
@@ -748,12 +764,6 @@ def warn_expiring_verifications(days: int | list[int] | None = None, dry_run: bo
                 )
 
             if success:
-                record.last_warned_at = today
-                # Stamping the threshold, not just the date, is what makes a later run a
-                # catch-up rather than a duplicate: it records WHICH warning this rider has
-                # had, so the next run serves the next one down and never repeats this one.
-                record.last_warned_threshold = due
-                record.save(update_fields=["last_warned_at", "last_warned_threshold"])
                 warnings_sent += 1
                 users_warned.append(_get_user_display_name(user))
                 logfire.info(
@@ -765,6 +775,8 @@ def warn_expiring_verifications(days: int | list[int] | None = None, dry_run: bo
                     threshold=due,
                 )
             else:
+                # Not sent, so still owed: the next run tries again.
+                RaceReadyRecord.objects.filter(pk=record.pk, **stamp).update(**before)
                 errors.append(f"Failed to DM {_get_user_display_name(user)} ({user.discord_id})")
                 logfire.warning(
                     "Failed to send expiring verification DM",
