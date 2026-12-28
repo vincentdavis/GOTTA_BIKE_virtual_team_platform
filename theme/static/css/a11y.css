@@ -176,3 +176,23 @@
 .checkbox {
   border-color: var(--input-color, color-mix(in oklab, var(--color-base-content) 60%, #0000));
 }
+
+/*
+ * Keep a tall dialog's buttons on the screen on a phone.
+ * -----------------------------------------------------
+ * daisyUI caps a dialog at `100vh`. On iOS that is the height with the browser's bars hidden,
+ * and they never hide while a dialog is open, because the page behind it does not scroll. So a
+ * long dialog was taller than the screen and its two ends could not be scrolled to. Measured
+ * on an iPhone in the browser Discord opens links in: 787px of dialog in 682px of screen, with
+ * the event signup form's Sign Up button under the bottom bar.
+ *
+ * `100dvh` is the height actually showing. A browser without the unit drops these lines and
+ * keeps daisyUI's own. The 5em on the bottom-sheet dialog is daisyUI's too.
+ */
+.modal-box {
+  max-height: 100dvh;
+}
+
+.modal-bottom .modal-box {
+  max-height: calc(100dvh - 5em);
+}

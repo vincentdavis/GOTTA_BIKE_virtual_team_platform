@@ -86,3 +86,22 @@ def test_unselected_tabs_are_readable():
     body = rule.group(1)
     assert "--color-base-content" in body
     assert "opacity" not in body, "opacity would fade the badges inside the tab too"
+
+
+def test_dialogs_are_capped_at_the_height_on_screen():
+    """DaisyUI's `100vh` put the event signup form's Sign Up button under an iPhone's bottom bar."""
+    rules = re.sub(r"/\*.*?\*/", "", _CSS.read_text(), flags=re.S)
+    assert re.search(r"^\.modal-box \{\s*max-height: 100dvh;", rules, flags=re.M)
+    assert re.search(r"^\.modal-bottom \.modal-box \{\s*max-height: calc\(100dvh - 5em\);", rules, flags=re.M)
+    assert "100vh" not in rules
+
+
+def test_no_dialog_sets_its_own_height():
+    """The cap is outside Tailwind's layers, so it would silently beat a `max-h-*` on the box."""
+    offenders = [
+        str(p.relative_to(_ROOT))
+        for d in ("templates", "apps", "theme/templates")
+        for p in (_ROOT / d).rglob("*.html")
+        if re.search(r'class="[^"]*\bmodal-box\b[^"]*\bmax-h-|class="[^"]*\bmax-h-[^"]*\bmodal-box\b', p.read_text())
+    ]
+    assert not offenders, f"max-h-* has no effect on a .modal-box: {offenders}"
