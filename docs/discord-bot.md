@@ -83,7 +83,7 @@ The site makes the post, so its Discord bot token (site settings, Discord Guild)
 Run it in a scheduled race's Discord thread, on any kind of squad. Everybody in the thread sees the reply, and nobody is pinged. It shows:
 
 - **Start**, in each reader's own time zone.
-- **Course:** the course link on the race. Without one, the link on its availability sheet, or in a race series the page of the stage's route.
+- **Course:** the course link on the race. Without one, the link on its availability sheet, or in a race series the page of the stage's route. Discord shows no preview of it.
 - **Voice channel:** the squad's audio channel. Without one, the voice channel `/audio_channel` finds by name.
 
 A race's thread is the one whose link is on the race, whether the site made it or a captain pasted the link. If several races share a thread, the reply is about the one on now, or the next one. Anywhere else, the person who ran it is told privately that no race is linked there.

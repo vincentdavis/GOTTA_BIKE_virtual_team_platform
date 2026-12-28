@@ -112,7 +112,7 @@ def test_the_message_has_the_start_the_course_and_the_voice_channel(client, squa
         "message": (
             "🚴 **Let's race! Ladder vs Team\\_X**\n"
             f"**Start:** <t:{start}:F> (<t:{start}:R>)\n"
-            f"**Course:** {COURSE}\n"
+            f"**Course:** <{COURSE}>\n"
             f"**Voice channel:** <#{VOICE}>"
         ),
     }
@@ -138,7 +138,7 @@ def test_the_sheets_course_is_used_when_the_race_has_none(client, weekly, ana) -
     weekly.course_url = COURSE
     weekly.save()
     _race(weekly, _when(3))
-    assert f"**Course:** {COURSE}" in _run(client, ana)["message"]
+    assert f"**Course:** <{COURSE}>" in _run(client, ana)["message"]
 
 
 @pytest.mark.django_db
@@ -150,7 +150,7 @@ def test_a_series_race_links_its_stages_route_at_the_public_address(client, squa
     sheet = _sheet(squad, stages, [_when(11), _when(18), None])
     race = _race(sheet, _when(11))
     message = _run(client, ana, host="app.railway.internal:8080")["message"]
-    assert "**Course:** https://app.example.com/routes/r/volcano/" in message
+    assert "**Course:** <https://app.example.com/routes/r/volcano/>" in message
 
     # The second stage has no course, so there is nothing to link.
     race.slot_date = _when(18).date()

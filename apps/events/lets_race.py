@@ -111,9 +111,11 @@ def lets_race_message(channel_id: int, *, companion_voice_id: int | None, site_u
         return None
     start = int(race.race_datetime_utc.timestamp())
     voice_id = race.grid.squad.audio_channel_id or companion_voice_id
+    course_url = _course_url(race, site_url)
     return "\n".join([
         f"🚴 **Let's race! {_plain(_race_summary(race))}**",
         f"**Start:** <t:{start}:F> (<t:{start}:R>)",
-        f"**Course:** {_course_url(race, site_url) or NOT_SET}",
+        # The angle brackets keep Discord from adding a preview of the page.
+        f"**Course:** {f'<{course_url}>' if course_url else NOT_SET}",
         f"**Voice channel:** {f'<#{voice_id}>' if voice_id else NOT_SET}",
     ])
