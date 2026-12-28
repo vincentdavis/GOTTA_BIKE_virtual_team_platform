@@ -18,11 +18,13 @@ from ninja.security import APIKeyHeader
 from apps.accounts.models import User, YouTubeVideo
 from apps.dbot_api.models import BotStats
 from apps.events.availability_post import Outcome, confirm_availability, post_availability
+from apps.events.lets_race import lets_race_message
 from apps.magic_links.models import MagicLink
 from apps.team.models import DiscordChannel, DiscordRole, MembershipApplication, RosterFilter
 from apps.zwiftpower.models import ZPTeamRiders
 from apps.zwiftpower.tasks import update_team_results, update_team_riders
 from apps.zwiftracing.models import ZRRider
+from gotta_bike_platform.log_utils import log_id
 
 
 def _get_verification_status(user: User) -> dict:
@@ -308,6 +310,10 @@ class DBotAuth(APIKeyHeader):
 api = NinjaAPI(auth=DBotAuth(), urls_namespace="dbot_api")
 
 NOT_A_TEAM_MEMBER = "You need a team account on the site first: sign in there with Discord, then try again."
+NOT_A_RACE_THREAD = (
+    "No race on the site is linked to this thread. Run `/lets_race` in a race's own thread, "
+    "or paste this thread's link on the race."
+)
 
 
 @api.get("/bot_config")
@@ -1385,8 +1391,8 @@ def _public_url(request: HttpRequest, path: str) -> str:
     return f"{_public_site_url(request).rstrip('/')}{path}"
 
 
-def _availability_user(request: HttpRequest) -> User | None:
-    """Find the team member behind an availability call.
+def _calling_team_member(request: HttpRequest) -> User | None:
+    """Find the team member who ran a command or pressed a button.
 
     Args:
         request: The authenticated bot request.
@@ -1444,7 +1450,7 @@ def post_squad_availability(request: HttpRequest, payload: AvailabilityPostReque
         return api.create_response(  # ty:ignore[invalid-return-type]
             request, {"error": "channel_id must be a Discord channel id"}, status=400
         )
-    user = _availability_user(request)
+    user = _calling_team_member(request)
     if user is None:
         return _availability_answer(request, Outcome("refused", NOT_A_TEAM_MEMBER))
     outcome = post_availability(
@@ -1478,7 +1484,48 @@ def confirm_squad_availability(request: HttpRequest, payload: AvailabilityConfir
         return api.create_response(  # ty:ignore[invalid-return-type]
             request, {"error": "message_id must be a Discord message id"}, status=400
         )
-    user = _availability_user(request)
+    user = _calling_team_member(request)
     if user is None:
         return _availability_answer(request, Outcome("refused", NOT_A_TEAM_MEMBER))
     return _availability_answer(request, confirm_availability(user, int(payload.message_id)))
+
+
+@api.get("/lets_race")
+def get_lets_race_message(request: HttpRequest, channel_id: str, voice_channel_id: str = "") -> dict:
+    """Write the message ``/lets_race`` posts in a race's thread.
+
+    See :func:`apps.events.lets_race.lets_race_message`. The bot posts it as a public reply.
+
+    Args:
+        request: The HTTP request.
+        channel_id: The thread the command was run in.
+        voice_channel_id: The voice channel the bot matched by name, used when the squad has
+            none set on the site.
+
+    Returns:
+        ``{"status", "message"}``: status is ready (show it to everybody) or refused (show it
+        only to the person who asked). A 400 error for an id that is not a Discord id.
+
+    """
+    from apps.accounts.services import is_discord_snowflake
+
+    if not is_discord_snowflake(channel_id) or (voice_channel_id and not is_discord_snowflake(voice_channel_id)):
+        return api.create_response(  # ty:ignore[invalid-return-type]
+            request, {"error": "channel_id and voice_channel_id must be Discord channel ids"}, status=400
+        )
+    if _calling_team_member(request) is None:
+        return {"status": "refused", "message": NOT_A_TEAM_MEMBER}
+    message = lets_race_message(
+        int(channel_id),
+        companion_voice_id=int(voice_channel_id) if voice_channel_id else None,
+        site_url=_public_site_url(request),
+    )
+    logfire.info(
+        "Bot lets_race call handled",
+        channel_id=log_id(channel_id),
+        discord_user_id=request.auth["discord_user_id"],  # ty:ignore[unresolved-attribute]
+        found=message is not None,
+    )
+    if message is None:
+        return {"status": "refused", "message": NOT_A_RACE_THREAD}
+    return {"status": "ready", "message": message}

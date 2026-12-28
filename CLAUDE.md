@@ -316,6 +316,7 @@ REST API using Django Ninja for Discord bot integration:
     - `GET /api/dbot/search_teammates?q=` - Search active team riders by **any** name they are known by (ZwiftPower name, Zwift Racing name, Discord username/nickname, real name); returns `alias` naming the match when it was not the ZwiftPower name
     - `GET /api/dbot/team_links` - Get magic link to team links page
     - `POST /api/dbot/availability`, `POST /api/dbot/availability/confirm` - The `/availability` post and its button (see Race series availability)
+    - `GET /api/dbot/lets_race?channel_id=&voice_channel_id=` - The message `/lets_race` posts in a race's thread (`apps/events/lets_race.py`): start, course link, voice channel. The race is the one whose `thread_link` names the thread (several: the one on now or next). **The bot posts it itself**, as its public reply, so nothing is stored and the site's token is not used. The squad's `audio_channel_id` wins over `voice_channel_id`, the bot's match by name. Guarded by `apps/events/test_lets_race.py`
     - `POST /api/dbot/sync_guild_roles` - Sync all Discord roles
     - `POST /api/dbot/sync_guild_channels` - Sync all Discord channels
     - `POST /api/dbot/sync_guild_members` - Bot-driven sync fallback; upserts members and clears departures but **never marks anyone as left** (`departures_evaluated: false`); the platform's scheduled sync decides departures from lists. Optional top-level `observed_at` (ISO-8601 UTC, when the bot read the list): a stamp at or after it is not cleared (`rejoin_deferred`). See Guild Member Sync

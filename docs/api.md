@@ -285,6 +285,24 @@ Post a race-series squad's next race in its Discord channel, for `/availability`
 
 Record a press of "Mine is right" for the requesting user. The body is `{"message_id": "123456789"}`; the answer has the same shape, with `status` `confirmed` or `refused`.
 
+#### GET /api/dbot/lets_race
+
+Get the message `/lets_race` posts in a race's thread. The requesting user must be a team member.
+
+**Parameters:**
+- `channel_id` (query) - The thread the command was run in
+- `voice_channel_id` (query, optional) - A voice channel to name when the squad has none set on the site
+
+**Response:**
+```json
+{
+  "status": "ready",
+  "message": "🚴 **Let's race! Stage 3**\n**Start:** <t:1735500600:F> ..."
+}
+```
+
+`status` is `ready` (show `message` to everybody) or `refused` (show it only to the person who asked, for example when no race is linked to the thread).
+
 #### POST /api/dbot/membership_application
 
 Create a new membership application from Discord modal.

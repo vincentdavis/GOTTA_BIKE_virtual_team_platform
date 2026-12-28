@@ -42,6 +42,7 @@ The bot is organized into cogs (modules):
 |-----|------|-------------|
 | About | `about.py` | Informational commands |
 | Availability | `availability.py` | The next-race availability post and its button |
+| LetsRace | `lets_race.py` | A race's start, course and voice channel, posted in its thread |
 | Diagnostics | `diagnostics.py` | Debug commands (debug mode only) |
 | MemberSync | `member_sync.py` | Sync Discord members to Django |
 | RoleSync | `role_sync.py` | Sync Discord roles to Django |
@@ -60,6 +61,7 @@ The bot is organized into cogs (modules):
 | `/team_links` | Get a magic link to the team links page |
 | `/sync_my_roles` | Sync your Discord roles to the team database |
 | `/availability` | Ask your squad to check their availability for the next race (see below) |
+| `/lets_race` | Post a race's start time, course and voice channel in its thread (see below) |
 
 #### `/availability`
 
@@ -75,6 +77,18 @@ The post follows the site: it is redrawn when someone answers, a stage time or l
 **Who can use it:** the squad's riders and leaders, and anyone else who can manage its availability. Only those who can manage it ping the squad role, at most once every 30 minutes, counted together with the site's Re-Post button. A new post takes the buttons off the one before it.
 
 The site makes the post, so its Discord bot token (site settings, Discord Guild) must belong to the same bot that runs the commands. If not, the command says so and posts nothing.
+
+#### `/lets_race`
+
+Run it in a scheduled race's Discord thread, on any kind of squad. Everybody in the thread sees the reply, and nobody is pinged. It shows:
+
+- **Start**, in each reader's own time zone.
+- **Course:** the course link on the race. Without one, the link on its availability sheet, or in a race series the page of the stage's route.
+- **Voice channel:** the squad's audio channel. Without one, the voice channel `/audio_channel` finds by name.
+
+A race's thread is the one whose link is on the race, whether the site made it or a captain pasted the link. If several races share a thread, the reply is about the one on now, or the next one. Anywhere else, the person who ran it is told privately that no race is linked there.
+
+**Who can use it:** any team member.
 
 ### Debug Mode Only
 
@@ -126,6 +140,7 @@ The bot communicates with Django via the Discord Bot API:
 | `POST /api/dbot/sync_user_roles/{discord_id}` | Sync a user's roles |
 | `POST /api/dbot/availability` | Post a squad's next race in its channel |
 | `POST /api/dbot/availability/confirm` | Record a press of "Mine is right" |
+| `GET /api/dbot/lets_race` | Get the message about a thread's race |
 
 ### Authentication
 
