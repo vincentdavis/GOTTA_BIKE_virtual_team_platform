@@ -81,6 +81,7 @@ from apps.events.views import (
     squad_invite_view,
     squad_manage_view,
     squad_regenerate_token_view,
+    squad_riders_panel_view,
     squad_set_captain_view,
     squad_toggle_captain_role_view,
     squad_toggle_role_view,
@@ -161,6 +162,7 @@ urlpatterns = [
     path("<int:event_pk>/squads/<int:squad_pk>/edit/", squad_edit_view, name="squad_edit"),
     path("<int:event_pk>/squads/<int:squad_pk>/availability/", squad_availability_view, name="squad_availability"),
     path("<int:event_pk>/squads/<int:squad_pk>/delete/", squad_delete_view, name="squad_delete"),
+    path("<int:event_pk>/squads/<int:squad_pk>/riders/", squad_riders_panel_view, name="squad_riders_panel"),
     path(
         "<int:event_pk>/squads/<int:squad_pk>/channel-access/",
         squad_channel_access_view,

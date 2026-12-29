@@ -792,7 +792,7 @@ def test_event_admin_keeps_full_squad_manage_access(client, event_admin) -> None
 
 
 @pytest.mark.django_db
-def test_squad_manage_renders_riders_section(client, event_admin, team_member) -> None:
+def test_squad_manage_renders_riders_section(client, event_admin, team_member, open_riders) -> None:
     from django.urls import reverse
 
     from apps.events.models import Squad, SquadMember
@@ -815,7 +815,7 @@ def test_squad_manage_renders_riders_section(client, event_admin, team_member) -
     body = response.content.decode()
     assert "Riders" in body
     assert f'id="squad-panel-{squad.pk}"' in body
-    assert "+ Add rider" in body
+    assert "+ Add rider" in open_riders(client, squad).content.decode()
 
 
 @pytest.mark.django_db

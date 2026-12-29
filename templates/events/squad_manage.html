@@ -553,14 +553,28 @@
           {% endif %}
         </div>
 
-        {# Riders section (expandable) #}
-        <details class="collapse collapse-arrow bg-base-300 mb-2">
+        {% comment %}
+          Riders section. Closed to start with, and fetched the first time it is opened
+          (squad_riders_panel_view): every rider's card and a full add-rider list per squad was
+          most of this page's size and time. ?riders=<pk> builds one squad's in place, open --
+          the way in without JS, and the way to try again when the fetch failed.
+        {% endcomment %}
+        <details class="collapse collapse-arrow bg-base-300 mb-2"
+                 {% if squad.riders_html %}open{% else %}data-lazy-panel data-lazy-failed="The riders could not be loaded."
+                 hx-get="{% url 'events:squad_riders_panel' event.pk squad.pk %}" hx-trigger="toggle once"
+                 hx-target="#squad-panel-{{ squad.pk }}" hx-swap="outerHTML"{% endif %}>
           <summary class="collapse-title text-xs font-semibold uppercase tracking-wide text-base-content/50 min-h-0 py-3 flex items-center justify-between pr-10">
             <span>Riders</span>
             <span id="squad-count-{{ squad.pk }}" class="badge badge-neutral badge-sm normal-case">{{ squad.enriched_members|length }} member{{ squad.enriched_members|length|pluralize }}</span>
           </summary>
           <div class="collapse-content">
-            {% include "events/_squad_manage_panel.html" with squad=squad members=squad.enriched_members available_signups=squad.available_signups event_role_name=event_role_name event_pk=event.pk can_manage=squad.can_manage available_groups=squad.available_groups oob=False %}
+            {% if squad.riders_html %}{{ squad.riders_html }}{% else %}
+            <p id="squad-panel-{{ squad.pk }}" class="flex flex-wrap items-center gap-2 text-sm text-base-content/80">
+              <span class="loading loading-spinner loading-sm" aria-hidden="true"></span>
+              <span role="status" data-lazy-status>Loading the riders&hellip;</span>
+              <a href="?riders={{ squad.pk }}#squad-{{ squad.pk }}" class="link">Show the riders</a>
+            </p>
+            {% endif %}
           </div>
         </details>
 
@@ -692,6 +706,7 @@
 {% endblock %}
 
 {% block extra_js %}
+{% include "shared/_lazy_panel_script.html" %}
 <script>
   // The gear menu's "Copy invite link". Falls back to a prompt to copy it from
   // when the clipboard is unavailable (an http page, or a browser that refuses).

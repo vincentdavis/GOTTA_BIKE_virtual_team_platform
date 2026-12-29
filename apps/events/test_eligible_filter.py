@@ -56,8 +56,8 @@ def _options(body: str) -> dict[str, str]:
 
 
 @pytest.mark.django_db
-def test_power_bound_marks_riders_ineligible(client, event, user_model, event_admin) -> None:
-    Squad.objects.create(
+def test_power_bound_marks_riders_ineligible(client, event, user_model, event_admin, open_riders) -> None:
+    squad = Squad.objects.create(
         event=event, name="B DEV",
         max_zftp_wkg=Decimal("3.74"), enforce_max_zftp_wkg=True,
     )
@@ -65,59 +65,61 @@ def test_power_bound_marks_riders_ineligible(client, event, user_model, event_ad
     _rider(user_model, event, "inband", z_ftp=Decimal("230.0"), z_metrics_weight_grams=66000)  # 3.48
     client.force_login(event_admin)
 
-    opts = _options(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode())
+    opts = _options(open_riders(client, squad).content.decode())
 
     assert opts["Strong"] == "0"
     assert opts["Inband"] == "1"
 
 
 @pytest.mark.django_db
-def test_zauth_requirement_marks_unconnected_riders_ineligible(client, event, user_model, event_admin) -> None:
-    Squad.objects.create(event=event, name="Verified", require_zauth=True)
+def test_zauth_requirement_marks_unconnected_riders_ineligible(
+    client, event, user_model, event_admin, open_riders
+) -> None:
+    squad = Squad.objects.create(event=event, name="Verified", require_zauth=True)
     _rider(user_model, event, "connected", zwid_verified=True,
            zwid_verification_method=user_model.VerificationMethod.ZAUTH)
     _rider(user_model, event, "legacy", zwid_verified=True,
            zwid_verification_method=user_model.VerificationMethod.LEGACY)
     client.force_login(event_admin)
 
-    opts = _options(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode())
+    opts = _options(open_riders(client, squad).content.decode())
 
     assert opts["Connected"] == "1"
     assert opts["Legacy"] == "0"
 
 
 @pytest.mark.django_db
-def test_gender_requirement_is_included(client, event, user_model, event_admin) -> None:
-    Squad.objects.create(event=event, name="Women", gender="Female", enforce_gender=True)
+def test_gender_requirement_is_included(client, event, user_model, event_admin, open_riders) -> None:
+    squad = Squad.objects.create(event=event, name="Women", gender="Female", enforce_gender=True)
     _rider(user_model, event, "fem", gender="female")
     _rider(user_model, event, "male", gender="male")
     client.force_login(event_admin)
 
-    opts = _options(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode())
+    opts = _options(open_riders(client, squad).content.decode())
 
     assert opts["Fem"] == "1"
     assert opts["Male"] == "0"
 
 
 @pytest.mark.django_db
-def test_everyone_is_eligible_when_nothing_is_enforced(client, event, user_model, event_admin) -> None:
+def test_everyone_is_eligible_when_nothing_is_enforced(client, event, user_model, event_admin, open_riders) -> None:
     """A squad with no rules must not start marking riders ineligible."""
-    Squad.objects.create(event=event, name="Open")
+    squad = Squad.objects.create(event=event, name="Open")
     _rider(user_model, event, "anyone")
     client.force_login(event_admin)
 
-    opts = _options(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode())
+    opts = _options(open_riders(client, squad).content.decode())
 
     assert set(opts.values()) == {"1"}
 
 
 @pytest.mark.django_db
-def test_the_checkbox_is_rendered(client, event, user_model, event_admin) -> None:
-    Squad.objects.create(event=event, name="Open")
+def test_the_checkbox_is_rendered(client, event, user_model, event_admin, open_riders) -> None:
+    squad = Squad.objects.create(event=event, name="Open")
     _rider(user_model, event, "anyone")
     client.force_login(event_admin)
 
-    body = client.get(reverse("events:squad_manage", args=[event.pk])).content.decode()
+    body = open_riders(client, squad).content.decode()
 
     assert "data-eligible-only" in body
     assert "Eligible only" in body
@@ -125,7 +127,9 @@ def test_the_checkbox_is_rendered(client, event, user_model, event_admin) -> Non
 
 
 @pytest.mark.django_db
-def test_eligibility_matches_what_assignment_actually_enforces(client, event, user_model, event_admin) -> None:
+def test_eligibility_matches_what_assignment_actually_enforces(
+    client, event, user_model, event_admin, open_riders
+) -> None:
     """A rider the filter keeps must be one the POST accepts, or the filter lies."""
     from apps.events.models import SquadMember
 
@@ -134,7 +138,7 @@ def test_eligibility_matches_what_assignment_actually_enforces(client, event, us
     signup = EventSignup.objects.get(event=event, user=blocked)
     client.force_login(event_admin)
 
-    opts = _options(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode())
+    opts = _options(open_riders(client, squad).content.decode())
     client.post(
         reverse("events:squad_assign", args=[event.pk]),
         data={"signup_id": signup.pk, "squad_id": squad.pk},

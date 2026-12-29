@@ -1,0 +1,23 @@
+{% comment %}
+  For a section fetched the first time it is shown or opened (the event page's By Squad and
+  Series board tabs, a squad's Riders on Manage Squads): if the fetch fails, say so instead of
+  spinning on.
+
+  data-lazy-panel goes on the element that makes the request, with the sentence to show in
+  data-lazy-failed. Inside it, data-lazy-status marks the text to replace and .loading the
+  spinner to drop. Give the placeholder a link that loads the page with the section already
+  built: it is the way in without JS, and the way to try again.
+{% endcomment %}
+<script>
+  document.querySelectorAll('[data-lazy-panel]').forEach(function (panel) {
+    function failed() {
+      var status = panel.querySelector('[data-lazy-status]');
+      if (!status) return;
+      status.textContent = panel.dataset.lazyFailed;
+      var spinner = panel.querySelector('.loading');
+      if (spinner) spinner.remove();
+    }
+    panel.addEventListener('htmx:responseError', failed);
+    panel.addEventListener('htmx:sendError', failed);
+  });
+</script>

@@ -1587,20 +1587,7 @@
     show(wanted());
     window.addEventListener('popstate', function () { show(wanted()); });
   })();
-
-  // The tabs that load on first open (By Squad, Series board): if that fails, say so instead of
-  // spinning on.
-  document.querySelectorAll('[data-lazy-panel]').forEach(function (panel) {
-    function failed() {
-      var status = panel.querySelector('[data-lazy-status]');
-      if (!status) return;
-      status.textContent = panel.dataset.lazyFailed;
-      var spinner = panel.querySelector('.loading');
-      if (spinner) spinner.remove();
-    }
-    panel.addEventListener('htmx:responseError', failed);
-    panel.addEventListener('htmx:sendError', failed);
-  });
 </script>
+{% include "shared/_lazy_panel_script.html" %}
 
 {% endblock %}

@@ -683,7 +683,9 @@ def test_an_invite_link_clears_a_waiting_status(client, event, user_model, compl
 
 
 @pytest.mark.django_db
-def test_the_manage_squads_picker_offers_only_riders_who_can_be_placed(client, event, event_admin, user_model):
+def test_the_manage_squads_picker_offers_only_riders_who_can_be_placed(
+    client, event, event_admin, user_model, open_riders
+):
     squad = Squad.objects.create(event=event, name="A1")
     needs = _signup(event, _rider(user_model, "needs"))
     waiting = _signup(event, _rider(user_model, "waits"), staff_status=_status(event))
@@ -694,10 +696,9 @@ def test_the_manage_squads_picker_offers_only_riders_who_can_be_placed(client, e
     _signup(event, gone)
     client.force_login(event_admin)
 
-    response = client.get(reverse("events:squad_manage", args=[event.pk]))
+    response = open_riders(client, squad)
 
-    panel = next(s for s in response.context["squads"] if s.pk == squad.pk)
-    groups = dict(panel.available_groups)
+    groups = dict(response.context["available_groups"])
     assert list(groups) == ["Needs a squad", "Waiting for a squad"]
     assert [s.pk for s in groups["Needs a squad"]] == [needs.pk]
     assert [s.pk for s in groups["Waiting for a squad"]] == [waiting.pk]
@@ -744,7 +745,7 @@ def test_assign_riders_offers_no_squad_picker_to_a_withdrawn_rider(client, event
 
 
 @pytest.mark.django_db
-def test_the_squad_panels_mark_a_member_who_left(client, event, event_admin, user_model):
+def test_the_squad_panels_mark_a_member_who_left(client, event, event_admin, user_model, open_riders):
     squad = Squad.objects.create(event=event, name="B1")
     gone = _rider(user_model, "gone", discord_id="888")
     _left(gone)
@@ -752,7 +753,10 @@ def test_the_squad_panels_mark_a_member_who_left(client, event, event_admin, use
     _signup(event, gone)
     client.force_login(event_admin)
 
-    for name in ("events:squad_assign_page", "events:squad_manage"):
-        body = _page(client, name, event.pk)
+    pages = {
+        "assign riders": _page(client, "events:squad_assign_page", event.pk),
+        "manage squads": open_riders(client, squad).content.decode(),
+    }
+    for name, body in pages.items():
         panel = body[body.index(f'id="squad-panel-{squad.pk}"') :]
         assert ">Left the team</span>" in panel[: panel.index("</ul>")], name

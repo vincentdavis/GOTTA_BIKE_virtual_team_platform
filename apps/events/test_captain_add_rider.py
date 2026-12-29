@@ -116,7 +116,9 @@ def test_captain_cannot_clear_a_rider_from_every_squad(client, event, user_model
 
 
 @pytest.mark.django_db
-def test_add_rider_picker_groups_riders_needing_a_squad_first_then_by_squad(client, event, user_model) -> None:
+def test_add_rider_picker_groups_riders_needing_a_squad_first_then_by_squad(
+    client, event, user_model, open_riders
+) -> None:
     admin = user_model.objects.create_user(
         username="ea", email="ea@example.test",
         permission_overrides={"team_member": True, "event_admin": True},
@@ -131,19 +133,18 @@ def test_add_rider_picker_groups_riders_needing_a_squad_first_then_by_squad(clie
     SquadMember.objects.create(squad=bravo, user=in_bravo, status=SquadMember.Status.MEMBER)
 
     client.force_login(admin)
-    resp = client.get(reverse("events:squad_manage", args=[event.pk]))
+    resp = open_riders(client, alpha)
 
-    alpha_squad = next(s for s in resp.context["squads"] if s.pk == alpha.pk)
-    labels = [label for label, _ in alpha_squad.available_groups]
+    labels = [label for label, _ in resp.context["available_groups"]]
     assert labels == ["Needs a squad", "Bravo"]  # riders in no squad first, then squads A-Z
-    groups = dict(alpha_squad.available_groups)
+    groups = dict(resp.context["available_groups"])
     assert [s.user_id for s in groups["Needs a squad"]] == [free.pk]
     assert [s.user_id for s in groups["Bravo"]] == [in_bravo.pk]
     assert "<optgroup label=\"Needs a squad\">" in resp.content.decode()
 
 
 @pytest.mark.django_db
-def test_captain_sees_the_add_rider_control_for_their_squad(client, event, user_model) -> None:
+def test_captain_sees_the_add_rider_control_for_their_squad(client, event, user_model, open_riders) -> None:
     captain = _member(user_model, "cap")
     rider = _member(user_model, "rider")
     squad = Squad.objects.create(event=event, name="Alpha")
@@ -155,4 +156,4 @@ def test_captain_sees_the_add_rider_control_for_their_squad(client, event, user_
 
     alpha = next(s for s in resp.context["squads"] if s.pk == squad.pk)
     assert alpha.can_manage is True
-    assert "+ Add rider" in resp.content.decode()
+    assert "+ Add rider" in open_riders(client, squad).content.decode()

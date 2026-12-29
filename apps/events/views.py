@@ -751,22 +751,24 @@ def _build_role_badges(user, event):
 _HHMM_RE = re.compile(r"^\d{2}:\d{2}$")
 
 
-def _enrich_squad_members(event):
+def _enrich_squad_members(event, squad=None):
     """Build enriched member data grouped by squad for an event.
 
     Queries ZP/ZR data for all squad members in one batch, then groups by squad.
 
     Args:
         event: Event instance to look up squad members for.
+        squad: Only this squad's members, when just one squad is being drawn.
 
     Returns:
         Dict mapping squad pk to list of enriched member dicts.
 
     """
+    memberships = SquadMember.objects.filter(squad__event=event, status=SquadMember.Status.MEMBER)
+    if squad is not None:
+        memberships = memberships.filter(squad=squad)
     all_sms = list(
-        SquadMember.objects.filter(squad__event=event, status=SquadMember.Status.MEMBER)
-        .select_related("user", "squad")
-        .prefetch_related("squad__captains", "squad__vice_captains")
+        memberships.select_related("user", "squad").prefetch_related("squad__captains", "squad__vice_captains")
     )
     if not all_sms:
         return {}
@@ -965,8 +967,7 @@ def _build_manage_squad_context(request, event, squad):
         Context dict for ``events/_squad_manage_panel.html``.
 
     """
-    squad_members_data = _enrich_squad_members(event)
-    members = squad_members_data.get(squad.pk, [])
+    members = _enrich_squad_members(event, squad).get(squad.pk, [])
     all_signups = list(EventSignup.objects.filter(event=event).select_related("user"))
     signup_by_user = {s.user_id: s.pk for s in all_signups}
     for member in members:
@@ -982,9 +983,9 @@ def _build_manage_squad_context(request, event, squad):
     event_role_name = _annotate_squad_role_names([squad], event=event)
 
     squad_names_by_user: dict[int, list[str]] = {}
-    for user_id, squad_name in SquadMember.objects.filter(squad__event=event).values_list(
-        "user_id", "squad__name"
-    ):
+    for user_id, squad_name in SquadMember.objects.filter(
+        squad__event=event, status=SquadMember.Status.MEMBER
+    ).values_list("user_id", "squad__name"):
         squad_names_by_user.setdefault(user_id, []).append(squad_name)
 
     return {
@@ -1003,6 +1004,8 @@ def _build_manage_squad_context(request, event, squad):
 
 def _render_manage_squad_panel(request, event, squad_pk):
     """Render the manage-squads roster panel for a single squad as an HTMX response.
+
+    Sent when a squad's Riders section is first opened, and after each change made in it.
 
     Args:
         request: The HTTP request.
@@ -2331,9 +2334,6 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
         if s.region_role:
             role_ids.add(str(s.region_role))
 
-    if event.event_role:
-        role_ids.add(str(event.event_role))
-
     from apps.team.models import DiscordChannel, DiscordRole
 
     channel_names = (
@@ -2344,7 +2344,6 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     role_names = (
         dict(DiscordRole.objects.filter(role_id__in=role_ids).values_list("role_id", "name")) if role_ids else {}
     )
-    event_role_name = role_names.get(str(event.event_role), "") if event.event_role else ""
 
     # Each squad's weekly posting schedule, summarised on its card ("Next Fri 21 Nov 18:00").
     now = timezone.now()
@@ -2363,19 +2362,11 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     ):
         grids_by_squad.setdefault(grid.squad_id, []).append(grid)
 
-    # Enriched members + add-rider options for the expandable Riders section
+    # Every squad's members, for the count, the Stats table and the Discord access box. The
+    # Riders section itself is fetched when it is opened (squad_riders_panel_view): built here
+    # for every squad it was five sixths of the page, behind sections that start closed.
     squad_members_data = _enrich_squad_members(event)
-    all_signups = list(EventSignup.objects.filter(event=event).select_related("user"))
-    signup_by_user = {s.user_id: s.pk for s in all_signups}
-
-    # user id -> names of the squads they already belong to, for grouping the add-rider picker.
-    squad_names_by_user: dict[int, list[str]] = {}
-    for sq in squads:
-        for m in squad_members_data.get(sq.pk, []):
-            squad_names_by_user.setdefault(m["user"].pk, []).append(sq.name)
-
-    rider_categories = _rider_categories(all_signups)
-    placeable = _placeable_signups(event, all_signups)
+    open_riders = request.GET.get("riders", "")
     for s in squads:
         s.channel_name = channel_names.get(str(s.discord_channel_id), "") if s.discord_channel_id else ""
         s.audio_name = channel_names.get(str(s.audio_channel_id), "") if s.audio_channel_id else ""
@@ -2401,19 +2392,12 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
         # Per-squad management: full managers, or this squad's captain/VC.
         s.can_manage = can_manage_all or _can_manage_squad_availability(request.user, s)
 
-        members = squad_members_data.get(s.pk, [])
-        for member in members:
-            member["signup_id"] = signup_by_user.get(member["user"].pk)
-        s.enriched_members = members
-        member_user_ids = {m["user"].pk for m in members}
-        s.available_signups = sorted(
-            (su for su in placeable if su.user_id not in member_user_ids),
-            key=lambda su: (su.user.get_full_name() or su.user.discord_username or "").lower(),
-        )
-        # Categories are batched once for the whole event above; eligibility is
-        # per-squad, so only the cheap comparison repeats per squad.
-        _mark_eligibility(s, s.available_signups, rider_categories)
-        s.available_groups = _group_available_signups(s.available_signups, squad_names_by_user)
+        s.enriched_members = squad_members_data.get(s.pk, [])
+        # One squad's riders can be asked for in place (?riders=<pk>): the way in without JS,
+        # and the way to try again when fetching them failed.
+        if open_riders == str(s.pk):
+            panel = _build_manage_squad_context(request, event, s) | {"htmx_count_oob": False}
+            s.riders_html = render_to_string("events/_squad_manage_panel.html", panel, request=request)
 
     # Each card's Discord access box: who is missing a role the squad gives, and who holds
     # one without belonging. Read from the roles the bot reported, so no Discord calls.
@@ -2431,7 +2415,6 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
         {
             "event": event,
             "squads": squads,
-            "event_role_name": event_role_name,
             "can_manage_all": can_manage_all,
             "can_manage_roles": can_manage_roles,
             # The banner about people who hold a captain role but captain nothing.
@@ -2446,6 +2429,43 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
             "squad_genders": squad_genders,
         },
     )
+
+
+@login_required
+@team_member_required()
+@require_GET
+def squad_riders_panel_view(request: HttpRequest, event_pk: int, squad_pk: int) -> HttpResponse:
+    """Answer one squad's Riders section on Manage Squads, fetched the first time it is opened.
+
+    Part of that page and gated as it is, never a page of its own: anything but the section's
+    own fetch (``HX-Target: squad-panel-<pk>``) is sent to Manage Squads with the section open,
+    where it is built in place.
+
+    Args:
+        request: The HTTP request.
+        event_pk: The event primary key.
+        squad_pk: The squad primary key.
+
+    Returns:
+        The squad's riders panel alone, or a redirect to Manage Squads.
+
+    Raises:
+        PermissionDenied: If the user cannot open Manage Squads for this event.
+
+    """
+    from django.core.exceptions import PermissionDenied
+
+    event = get_object_or_404(Event, pk=event_pk)
+    if not _can_view_squad_manage(request.user, event):
+        logfire.warning(
+            "Unauthorized squad riders attempt", event_id=event_pk, squad_id=squad_pk, user_id=request.user.id
+        )
+        raise PermissionDenied("You cannot manage this event's squads.")
+    htmx = getattr(request, "htmx", None)
+    if not (htmx and htmx.target == f"squad-panel-{squad_pk}"):
+        manage_url = reverse("events:squad_manage", args=[event_pk])
+        return redirect(f"{manage_url}?riders={squad_pk}#squad-{squad_pk}")
+    return _render_manage_squad_panel(request, event, squad_pk)
 
 
 def _availability_state(grid: AvailabilityGrid, slots: int | None) -> dict:

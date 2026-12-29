@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.urls import reverse
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractUser
@@ -178,6 +179,24 @@ def auth_client(client, team_member):
     """Test client logged in as a team_member."""
     client.force_login(team_member)
     return client
+
+
+@pytest.fixture
+def open_riders():
+    """Open a squad's Riders section on Manage Squads, which the page fetches on first opening.
+
+    Returns:
+        ``open_riders(client, squad)`` -> the response.
+
+    """
+
+    def fetch(client, squad):
+        return client.get(
+            reverse("events:squad_riders_panel", args=[squad.event_id, squad.pk]),
+            headers={"HX-Request": "true", "HX-Target": f"squad-panel-{squad.pk}"},
+        )
+
+    return fetch
 
 
 @pytest.fixture

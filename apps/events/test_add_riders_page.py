@@ -168,11 +168,11 @@ def test_an_offsite_next_is_refused(client, event, squad, user_model, event_admi
 
 
 @pytest.mark.django_db
-def test_the_manage_panel_links_here(client, event, squad, user_model, event_admin) -> None:
+def test_the_manage_panel_links_here(client, event, squad, user_model, event_admin, open_riders) -> None:
     _rider(user_model, event, "someone")
     client.force_login(event_admin)
 
-    body = client.get(reverse("events:squad_manage", args=[event.pk])).content.decode()
+    body = open_riders(client, squad).content.decode()
 
     assert _url(event, squad) in body
 
