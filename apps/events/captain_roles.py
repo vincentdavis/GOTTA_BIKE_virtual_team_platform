@@ -35,6 +35,15 @@ from apps.events.timezone_roles import mapped_roles
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+# The other jobs a captain role can turn out to have, in the order they are mentioned.
+RIDERS, COORDINATOR, HEAD_CAPTAIN, SQUAD_COORDINATOR = "riders", "coordinator", "head captain", "squad coordinator"
+_USE_PHRASES = {
+    COORDINATOR: "a coordinator role",
+    HEAD_CAPTAIN: "the head captain role",
+    SQUAD_COORDINATOR: "a squad's coordinator role",
+    RIDERS: "given to riders",
+}
+
 
 @dataclass
 class Role:
@@ -56,15 +65,33 @@ class Holder:
 
 @dataclass
 class Clash:
-    """A captain role that riders are given too, so holding it says nothing about captaining."""
+    """A captain role with another job, so holding it says nothing about captaining."""
 
     role: Role
     squads: list[Squad]
+    uses: set[str]  # what else it is: any of RIDERS, COORDINATOR, HEAD_CAPTAIN, SQUAD_COORDINATOR
 
     @property
-    def opens_squad(self) -> bool:
-        """Whether everyone holding the role can manage the squad: only when one squad uses it."""
-        return len(self.squads) == 1
+    def also(self) -> str:
+        """What else the role is, to follow "It is also"."""
+        return " and ".join(phrase for use, phrase in _USE_PHRASES.items() if use in self.uses)
+
+    @property
+    def coordinators(self) -> bool:
+        """Whether it is one of the event's coordinator roles."""
+        return COORDINATOR in self.uses
+
+    @property
+    def head_captain(self) -> bool:
+        """Whether it is the event's head captain role."""
+        return HEAD_CAPTAIN in self.uses
+
+    @property
+    def opens(self) -> str:
+        """What everyone holding the role can manage: "event", "squad" or nothing extra ("")."""
+        if self.uses & {COORDINATOR, HEAD_CAPTAIN}:
+            return "event"
+        return "squad" if len(self.squads) == 1 else ""
 
 
 @dataclass
@@ -75,6 +102,11 @@ class Review:
     kept: list[Holder] = field(default_factory=list)
     clashes: list[Clash] = field(default_factory=list)
     leaderless: list[Squad] = field(default_factory=list)
+
+    @property
+    def opening(self) -> list[Clash]:
+        """The clashes that let people manage squads they do not captain."""
+        return [clash for clash in self.clashes if clash.opens]
 
 
 def _leader_ids(squad: Squad) -> set[int]:
@@ -120,49 +152,47 @@ def may_hold(squads: Iterable[Squad]) -> dict[str, set[int]]:
     return allowed
 
 
-def rider_roles(squads: Iterable[Squad]) -> set[str]:
-    """Say which of the squads' captain roles are given to riders too.
+def other_uses(squads: Iterable[Squad]) -> dict[str, set[str]]:
+    """Say which of the squads' captain roles have another job, and what it is.
 
-    None should be: holding the role would then say nothing about captaining, and taking
-    it off someone would take away what they ride with.
+    None should: holding the role then says nothing about captaining, and taking it off
+    someone would take away what they ride with or coordinate with. Being one of the
+    event's coordinator roles, or its head captain role, also lets everyone holding it
+    manage every squad of the event (``views._can_manage_event_squads``).
+
+    A role is given to riders when this event, or another not yet over, uses it as a squad
+    or region role, as the event's own role, or as a timezone's role.
 
     Args:
         squads: Every squad of one event.
 
     Returns:
-        The captain roles, as strings, that this event or another not yet over also uses
-        as a squad or region role, as the event's own role, or as a timezone's role.
+        Captain role id (as a string) -> its other uses. Roles with none are absent.
 
     """
     by_role = _by_role(squads)
     if not by_role:
-        return set()
+        return {}
     ids = [int(role_id) for role_id in by_role]
-    events = Event.objects.filter(
-        Q(pk__in=squad_roles.live_events().values("pk")) | Q(pk__in={using[0].event_id for using in by_role.values()})
-    )
-    given = {
-        str(role_id)
-        for column in ("team_discord_role", "region_role")
-        for role_id in Squad.objects.filter(event__in=events, **{f"{column}__in": ids}).values_list(column, flat=True)
-    }
+    event_id = next(iter(by_role.values()))[0].event_id
+    events = Event.objects.filter(Q(pk__in=squad_roles.live_events().values("pk")) | Q(pk=event_id))
+    uses: dict[str, set[str]] = defaultdict(set)
+    for column in ("team_discord_role", "region_role"):
+        for role_id in Squad.objects.filter(event__in=events, **{f"{column}__in": ids}).values_list(column, flat=True):
+            uses[str(role_id)].add(RIDERS)
     for event in events:
-        given |= {str(event.event_role), *mapped_roles(event).values()}
-    return given & set(by_role)
-
-
-def _staff_roles(event: Event, squads: Iterable[Squad]) -> set[str]:
-    """List the event's head captain and coordinator roles, held for a job of their own.
-
-    Returns:
-        Role ids, as strings.
-
-    """
-    return {
-        str(event.head_captain_role_id),
-        *(str(role_id) for role_id in event.coordinator_role_ids or []),
-        *(str(squad.regional_coordinator_role) for squad in squads),
-    }
+        for role_id in (event.event_role, *mapped_roles(event).values()):
+            uses[str(role_id)].add(RIDERS)
+        if event.pk == event_id:
+            uses[str(event.head_captain_role_id)].add(HEAD_CAPTAIN)
+            for role_id in event.coordinator_role_ids or []:
+                uses[str(role_id)].add(COORDINATOR)
+    for squad in squads:
+        # Normally one of the event's coordinator roles, which says it already.
+        role_id = str(squad.regional_coordinator_role)
+        if COORDINATOR not in uses[role_id]:
+            uses[role_id].add(SQUAD_COORDINATOR)
+    return {role_id: uses[role_id] for role_id in by_role if uses.get(role_id)}
 
 
 def display_name(user: User) -> str:
@@ -187,7 +217,7 @@ def review(event: Event, squads: Iterable[Squad]) -> Review:
 
     Returns:
         The people to ask about, those already answered with "keep", the captain roles
-        riders are given too (left out of both lists), and the squads nobody captains.
+        with another job (left out of both lists), and the squads nobody captains.
 
     """
     from apps.team.models import DiscordRole
@@ -199,10 +229,10 @@ def review(event: Event, squads: Iterable[Squad]) -> Review:
         return found
 
     names = dict(DiscordRole.objects.filter(role_id__in=by_role).values_list("role_id", "name"))
-    clashing = rider_roles(squads)
-    found.clashes = [Clash(Role(role, names.get(role, "")), by_role[role]) for role in by_role if role in clashing]
+    clashing = other_uses(squads)
+    found.clashes = [Clash(Role(role, names.get(role, "")), by_role[role], uses) for role, uses in clashing.items()]
 
-    roles = set(by_role) - clashing - _staff_roles(event, squads)
+    roles = set(by_role) - set(clashing)
     if not roles:
         return found
     every_leader = {user_id for squad in squads for user_id in _leader_ids(squad)}

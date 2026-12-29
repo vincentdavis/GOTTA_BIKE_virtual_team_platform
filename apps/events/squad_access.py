@@ -132,9 +132,9 @@ def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel
     # Captain roles only one squad uses: holding one lets you manage that squad.
     may_hold_captain_role = captain_roles.may_hold(squads)
     shared_captain = squad_roles.shared_captain_roles(squads)
-    rider_captain = captain_roles.rider_roles(squads)
+    clashing = captain_roles.other_uses(squads)
 
-    roles = set(may_hold_squad_role) | (set(may_hold_captain_role) - shared_captain - rider_captain)
+    roles = set(may_hold_squad_role) | (set(may_hold_captain_role) - shared_captain - set(clashing))
     holders_by_role: dict[str, list[User]] = defaultdict(list)
     if roles:
         for user in User.objects.filter(reduce(or_, (Q(discord_roles__has_key=role) for role in roles))):
@@ -173,10 +173,12 @@ def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel
             access.issues += len(extra)
         if squad.discord_captain_role and str(squad.discord_captain_role) not in shared_captain:
             role = str(squad.discord_captain_role)
-            if role in rider_captain:
-                # Naming every rider would bury the point: the role itself is the mistake.
+            if role in clashing:
+                # Naming every holder would bury the point: the role itself is the mistake.
+                clash = captain_roles.Clash(captain_roles.Role(role, ""), [squad], clashing[role])
+                reach = "every squad" if clash.opens == "event" else "this squad"
                 access.rows.append(
-                    Row("Captain role clash", False, "riders get it too", "anyone with it can manage this squad")
+                    Row("Captain role clash", False, f"also {clash.also}", f"anyone with it can manage {reach}")
                 )
                 access.issues += 1
                 extra = []

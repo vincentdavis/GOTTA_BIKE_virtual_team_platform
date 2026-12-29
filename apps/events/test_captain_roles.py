@@ -14,6 +14,7 @@ from django.utils import timezone
 from apps.accounts.models import GuildMember
 from apps.events import captain_roles
 from apps.events.models import Event, EventSignup, KeptCaptainRole, Squad, SquadMember
+from apps.events.views import _can_manage_event_squads
 from apps.team.models import DiscordRole
 
 GENERAL, WEST, EAST, REGION = 5001, 5002, 5003, 5004
@@ -116,7 +117,7 @@ def test_a_captain_role_riders_get_too_is_reported_and_never_offered_for_removal
 
     assert review.strays == []
     (clash,) = review.clashes
-    assert (clash.role.name, [squad.name for squad in clash.squads], clash.opens_squad) == ("West", ["Echo"], True)
+    assert (clash.role.name, [squad.name for squad in clash.squads], clash.opens) == ("West", ["Echo"], "squad")
 
 
 @pytest.mark.django_db
@@ -133,13 +134,58 @@ def test_a_timezone_role_used_as_a_captain_role_is_a_clash_too(event, user_model
 
 
 @pytest.mark.django_db
-def test_a_coordinator_role_is_a_job_of_its_own(event, user_model) -> None:
-    Squad.objects.create(event=event, name="Echo", discord_captain_role=EAST)
-    event.coordinator_role_ids = [str(EAST)]
-    event.save()
-    _user(user_model, "coord", EAST)
+@pytest.mark.parametrize(
+    ("setup", "also"),
+    [
+        ({"coordinator_role_ids": [str(GENERAL)]}, "a coordinator role"),
+        ({"head_captain_role_id": GENERAL}, "the head captain role"),
+    ],
+)
+def test_a_captain_role_that_opens_every_squad_is_reported_not_hidden(event, user_model, setup, also) -> None:
+    """Its holders are staff, so none is offered for removal, but an admin has to be told why."""
+    Event.objects.filter(pk=event.pk).update(**setup)
+    event.refresh_from_db()
+    holder = _user(user_model, "holder", GENERAL)
 
-    assert _review(event).strays == []
+    review = _review(event)
+
+    assert _can_manage_event_squads(holder, event) is True  # what the warning says
+    assert review.strays == []
+    (clash,) = review.clashes
+    assert ([squad.name for squad in clash.squads], clash.opens, clash.also) == (["Alpha", "Bravo"], "event", also)
+    assert review.opening == [clash]
+
+
+@pytest.mark.django_db
+def test_another_events_coordinator_role_is_no_clash_here(event, user_model) -> None:
+    _event("Ladder", coordinator_role_ids=[str(GENERAL)], head_captain_role_id=WEST)
+    _user(user_model, "stray", GENERAL)
+
+    review = _review(event)
+
+    assert review.clashes == []
+    assert _names(review.strays) == ["Stray"]
+
+
+@pytest.mark.django_db
+def test_a_shared_role_riders_get_too_opens_nothing(event) -> None:
+    Squad.objects.filter(event=event, name="Cedar").update(region_role=GENERAL)
+
+    review = _review(event)
+
+    assert [(clash.also, clash.opens) for clash in review.clashes] == [("given to riders", "")]
+    assert review.opening == []
+
+
+@pytest.mark.django_db
+def test_a_role_with_two_other_jobs_names_both(event) -> None:
+    Squad.objects.filter(event=event, name="Cedar").update(region_role=GENERAL)
+    Event.objects.filter(pk=event.pk).update(coordinator_role_ids=[str(GENERAL)])
+    event.refresh_from_db()
+
+    (clash,) = _review(event).clashes
+
+    assert (clash.also, clash.opens) == ("a coordinator role and given to riders", "event")
 
 
 @pytest.mark.django_db
@@ -176,6 +222,22 @@ def test_the_banner_names_the_person_once_and_the_cards_do_not(client, event, su
     assert "4 squads have no captain set" in body
     assert body.count('<span class="font-medium">Stray Rider</span>') == 1
     assert "Captain role, not a leader" not in body
+
+
+@pytest.mark.django_db
+def test_the_banner_explains_a_captain_role_that_is_a_coordinator_role(client, event, superuser, user_model) -> None:
+    Event.objects.filter(pk=event.pk).update(coordinator_role_ids=[str(GENERAL)])
+    _user(user_model, "holder", GENERAL)
+    client.force_login(superuser)
+
+    body = " ".join(client.get(reverse("events:squad_manage", args=[event.pk])).content.decode().split())
+
+    assert "1 captain role lets people manage squads they don't captain" in body
+    assert "It is also a coordinator role, so" in body
+    assert "everyone who holds it can manage every squad in this event" in body
+    assert reverse("events:event_role_setup", args=[event.pk]) in body
+    assert "Squads with no captain:" in body  # the ones to set before unticking it
+    assert "Holder Rider" not in body
 
 
 @pytest.mark.django_db

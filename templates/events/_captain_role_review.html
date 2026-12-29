@@ -1,6 +1,7 @@
 {% comment %}
   People who hold one of the event's captain roles but captain none of its squads
-  (captain_roles.review). Asked once here, not on every card using the role. The parent
+  (captain_roles.review), and captain roles that have another job, which hides who those
+  people are. Asked once here, not on every card using the role. The parent
   passes captain_review and event; captain_role_review_view redraws it after each answer
   with `redrawn` set, which keeps it open and moves focus to the next person in the list.
 {% endcomment %}
@@ -13,17 +14,21 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
       </svg>
       <span class="flex-1 basis-48 min-w-0">
-        {% with people=captain_review.strays|length clashes=captain_review.clashes|length leaderless=captain_review.leaderless|length %}
+        {% with people=captain_review.strays|length clashes=captain_review.clashes|length opening=captain_review.opening|length leaderless=captain_review.leaderless|length %}
         {% if people %}
         <span class="block font-semibold">{{ people }} {{ people|pluralize:"person has,people have" }} a captain role but {{ people|pluralize:"captains,captain" }} no squad</span>
-        {% if clashes %}
-        <span class="block text-sm">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"is,are" }} also given to riders.</span>
+        {% if opening %}
+        <span class="block text-sm">{{ opening }} captain role{{ opening|pluralize }} {{ opening|pluralize:"lets,let" }} people manage squads they don't captain.</span>
+        {% elif clashes %}
+        <span class="block text-sm">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"has,have" }} another job in this event.</span>
         {% endif %}
         {% if leaderless %}
         <span class="block text-sm text-base-content/80">{{ leaderless }} squad{{ leaderless|pluralize }} {{ leaderless|pluralize:"has,have" }} no captain set, so some people may just need assigning.</span>
         {% endif %}
+        {% elif opening %}
+        <span class="block font-semibold">{{ opening }} captain role{{ opening|pluralize }} {{ opening|pluralize:"lets,let" }} people manage squads they don't captain</span>
         {% else %}
-        <span class="block font-semibold">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"is,are" }} also given to riders</span>
+        <span class="block font-semibold">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"has,have" }} another job in this event</span>
         {% endif %}
         {% endwith %}
       </span>
@@ -35,10 +40,20 @@
       <ul class="space-y-2 text-sm">
         {% for clash in captain_review.clashes %}
         <li>
-          Riders are given {% if clash.role.name %}<span class="font-medium">@{{ clash.role.name }}</span>{% else %}role {{ clash.role.id }}{% endif %} too, but it is the captain role of
+          {% if clash.role.name %}<span class="font-medium">@{{ clash.role.name }}</span>{% else %}Role {{ clash.role.id }}{% endif %} is the captain role of
           {% for squad in clash.squads %}<a href="#squad-{{ squad.pk }}" class="link">{{ squad.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
-          {% if clash.opens_squad %}Everyone who holds it can manage that squad.{% else %}So it can't show who is a captain.{% endif %}
-          Edit the squad{{ clash.squads|length|pluralize }} to pick another captain role.
+          It is also {{ clash.also }}, so
+          {% if clash.opens == "event" %}<span class="font-medium">everyone who holds it can manage every squad in this event</span>.
+          {% elif clash.opens == "squad" %}<span class="font-medium">everyone who holds it can manage that squad</span>.
+          {% else %}holding it doesn't show who is a captain.{% endif %}
+          {% if clash.coordinators %}
+          To fix it, first set the captains on every squad, because anyone not set loses access. Then untick it under the coordinator roles in <a href="{% url 'events:event_role_setup' event.pk %}" class="link">Role Setup</a>.
+          {% elif clash.head_captain %}
+          To fix it, pick a different head captain role in <a href="{% url 'events:event_role_setup' event.pk %}" class="link">Role Setup</a>.
+          {% else %}
+          To fix it, edit the squad{{ clash.squads|length|pluralize }} and pick another captain role.
+          {% endif %}
+          Until then, people holding it are not listed here.
         </li>
         {% endfor %}
       </ul>
@@ -83,12 +98,12 @@
           {% endfor %}
         </ul>
       </div>
+      {% endif %}
       {% if captain_review.leaderless %}
       <p class="text-sm">
         <span class="font-medium">Squads with no captain:</span>
         {% for squad in captain_review.leaderless %}<a href="#squad-{{ squad.pk }}" class="link">{{ squad.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
       </p>
-      {% endif %}
       {% endif %}
     </div>
   </details>

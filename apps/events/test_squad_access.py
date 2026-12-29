@@ -200,6 +200,21 @@ def test_a_captain_role_riders_get_too_is_one_problem_not_a_list_of_riders(event
 
 
 @pytest.mark.django_db
+def test_a_squads_own_captain_role_that_is_a_coordinator_role_is_one_problem(event, user_model) -> None:
+    event.coordinator_role_ids = [CAPTAIN_ROLE]
+    event.save()
+    _squad(event)
+    for name in ("ana", "ben"):
+        _rider(user_model, name, CAPTAIN_ROLE)
+
+    access = _check(event)["Alpha"]
+
+    row = _rows(access)["Captain role clash"]
+    assert (row.summary, row.names) == ("also a coordinator role", "anyone with it can manage every squad")
+    assert access.issues == 1
+
+
+@pytest.mark.django_db
 def test_a_rider_who_left_discord_is_counted_apart_and_not_granted(event, user_model) -> None:
     squad = _squad(event)
     ana = _rider(user_model, "ana", SQUAD_ROLE, REGION_ROLE)
