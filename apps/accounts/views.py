@@ -25,6 +25,14 @@ from apps.accounts.decorators import team_member_required
 from apps.accounts.forms import ProfileForm
 from apps.accounts.markdown_safe import SITE_MARKDOWN_SETTINGS, render_site_markdown, site_markdown_problems
 from apps.accounts.models import BlockedDiscordId, User
+from apps.accounts.secret_settings import (
+    REMOVE_SUFFIX,
+    SECRET_DESTINATIONS,
+    is_secret,
+    is_superuser_only,
+    submitted_secret,
+    was_sent,
+)
 from apps.accounts.services import ZWIFT_LINK_KEY, delete_user_account
 from apps.rider_data.models import RiderProfile, member_gender
 from apps.rider_data.tasks import refresh_message, refresh_zwift_profile, request_profile_refresh
@@ -1425,6 +1433,10 @@ def _get_config_sections() -> dict:
 
                 # Get current value from constance
                 current_value = getattr(config, key, default_value)
+                is_set = bool(current_value)
+                if is_secret(key):
+                    # Whether it is set is all a page may know, so no template can show it.
+                    current_value = ""
 
                 section_settings.append({
                     "key": key,
@@ -1432,6 +1444,10 @@ def _get_config_sections() -> dict:
                     "input_type": input_type,
                     "default_value": default_value,
                     "current_value": current_value,
+                    "is_set": is_set,
+                    "superuser_only": is_superuser_only(key),
+                    "superuser_only_reason": SECRET_DESTINATIONS.get(key, ""),
+                    "remove_name": f"{key}{REMOVE_SUFFIX}",
                 })
 
         if section_key == "scheduler":
@@ -1940,12 +1956,21 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
 
     section = sections[section_key]
     errors = []
+    notes = []  # what happened to a secret, which the form cannot show by redisplaying it
     refused = {}  # text to hand back for correcting, rather than losing what was typed
 
     # Process each setting in the section
     for setting in section["settings"]:
         key = setting["key"]
         input_type = setting["input_type"]
+
+        if setting["superuser_only"] and not request.user.is_superuser:
+            # The page has no field for it, so anything sent was sent on purpose, or by a page
+            # opened before this rule. Either way say so rather than drop it quietly.
+            if was_sent(key, request.POST):
+                errors.append(f"{key}: Only a superuser can change this.")
+                logfire.warning("Site setting change refused", setting=key, user_id=request.user.pk)
+            continue
 
         if input_type == "boolean":
             # Checkbox - if present, True; if absent, False
@@ -1978,8 +2003,16 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
                     continue
             else:
                 value = "{}"
+        elif input_type == "password":
+            try:
+                value = submitted_secret(key, request.POST)
+            except ValueError as error:
+                errors.append(f"{key}: {error}")
+                continue
+            if value is None:
+                continue
+            notes.append(f"{key}: {'New value saved.' if value else 'Removed.'}")
         else:
-            # Text and password fields
             value = request.POST.get(key, "")
             if key in SITE_MARKDOWN_SETTINGS and (problems := site_markdown_problems(value)):
                 errors += [f"{key}: {problem}" for problem in problems]
@@ -2034,6 +2067,7 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
             "available_roles": available_roles,
             "success": not errors,
             "errors": errors,
+            "notes": notes,
         },
     )
 

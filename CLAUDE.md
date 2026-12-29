@@ -428,6 +428,8 @@ Groups are the `CONSTANCE_CONFIG_FIELDSETS` keys; each is a page at `/site/confi
 
 **Note**: the `Compliance` fieldset has no page of its own — `/site/config/compliance/` is special-cased in `config_section_page`, and its settings form is rendered by `templates/accounts/partials/config_compliance.html` below the erasure and blocked-login tools, so the retention windows sit with the tools acting on the same data.
 
+**Keys and passwords** (type `password_field`; `apps/accounts/secret_settings.py`): never sent to a browser, superusers included — pages say Set / Not set, and blank keeps the saved value. Only a superuser changes one, or a setting in `SECRET_DESTINATIONS` (an address a key is sent to: add any new one, or whoever edits it can collect the key). A setting named `*_KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD` must have the type (guarded in `test_secret_settings.py`).
+
 Usage: `from constance import config; config.SETTING_NAME`. Add new settings in `settings.py` under `CONSTANCE_CONFIG`.
 
 ### Site Image Settings

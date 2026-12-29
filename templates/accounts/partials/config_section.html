@@ -9,6 +9,14 @@
 </div>
 {% endif %}
 
+{% if notes %}
+<ul class="mb-4 text-sm" role="status">
+    {% for note in notes %}
+    <li class="break-words">{{ note }}</li>
+    {% endfor %}
+</ul>
+{% endif %}
+
 {% if errors %}
 <div class="alert alert-error mb-4">
     <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
@@ -47,6 +55,21 @@
             <span aria-hidden="true" class="h-px flex-1 bg-base-300"></span>
         </legend>
     {% endif %}
+    {% if setting.superuser_only and not request.user.is_superuser %}
+    {# No field at all: the server refuses it, and a disabled one would look like something to fix. #}
+    <div>
+        <p class="label-text font-medium break-all">{{ setting.key }}</p>
+        <p class="mt-1 break-words">
+            {% if setting.input_type == "password" %}
+            <span class="badge {% if setting.is_set %}badge-success{% else %}badge-outline{% endif %}">{{ setting.is_set|yesno:"Set,Not set" }}</span>
+            {% else %}
+            {{ setting.current_value|default:"Not set" }}
+            {% endif %}
+        </p>
+        <p class="mt-1 text-base-content/60">{{ setting.description }}</p>
+        <p class="mt-1 text-base-content/60">Only a superuser can change this{% if setting.superuser_only_reason %}, because {{ setting.superuser_only_reason }}{% endif %}.</p>
+    </div>
+    {% else %}
     <div class="form-control">
         <label class="label max-w-full" for="id_{{ setting.key }}">
             <span class="label-text font-medium flex items-center gap-1 min-w-0">
@@ -97,15 +120,19 @@
         <p class="mt-1 text-base-content/60">{{ setting.description }}</p>
 
         {% elif setting.input_type == "password" %}
-        <!-- Password Input with Toggle -->
+        {# A saved key or password is never sent to the browser, not even to a superuser: only whether there is one. #}
+        <p id="state_{{ setting.key }}" class="mt-1 mb-2">
+            <span class="badge {% if setting.is_set %}badge-success{% else %}badge-outline{% endif %}">{{ setting.is_set|yesno:"Set,Not set" }}</span>
+        </p>
         <div class="relative">
             <input type="password"
                    name="{{ setting.key }}"
                    id="id_{{ setting.key }}"
-                   value="{{ setting.current_value }}"
                    class="input input-bordered w-full pr-12"
-                   autocomplete="off">
-            <button aria-label="Show or hide {{ setting.key }}" type="button"
+                   placeholder="{{ setting.is_set|yesno:"Leave blank to keep it,Type a value" }}"
+                   aria-describedby="state_{{ setting.key }} help_{{ setting.key }}"
+                   autocomplete="new-password">
+            <button aria-label="Show or hide what you typed for {{ setting.key }}" type="button"
                     class="password-toggle"
                     onclick="togglePassword('id_{{ setting.key }}')">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" id="id_{{ setting.key }}-icon">
@@ -114,7 +141,13 @@
                 </svg>
             </button>
         </div>
-        <p class="mt-1 text-base-content/60">{{ setting.description }}</p>
+        <p id="help_{{ setting.key }}" class="mt-1 text-base-content/60">{{ setting.description }}</p>
+        {% if setting.is_set %}
+        <label class="mt-2 flex w-fit cursor-pointer items-center gap-2">
+            <input type="checkbox" name="{{ setting.remove_name }}" class="checkbox checkbox-sm">
+            <span>Remove the saved value<span class="sr-only"> of {{ setting.key }}</span></span>
+        </label>
+        {% endif %}
 
         {% elif setting.input_type == "json_list" %}
         <!-- Multi-select for Role IDs using Tom Select -->
@@ -219,6 +252,7 @@
         <p class="mt-1 text-base-content/60">{{ setting.description }}</p>
         {% endif %}
     </div>
+    {% endif %}
     {% if forloop.last and setting.group_label %}</fieldset>{% endif %}
     {% endfor %}
 

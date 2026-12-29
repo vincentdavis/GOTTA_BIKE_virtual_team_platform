@@ -83,6 +83,8 @@ Most settings are configured via Django admin at `/admin/constance/config/`:
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | Google service account email for Sheets API |
 | `GOOGLE_DRIVE_FOLDER_ID` | Shared folder ID where spreadsheets are created |
 
+**Keys and passwords** are never shown once saved: the page says only whether one is set, and leaving the field blank keeps it. Only a superuser can change them, or `ZRAPP_API_URL`, the address the Zwift Racing key is sent to. When you replace `DBOT_AUTH_KEY`, give the bot the same value.
+
 **Note**: Users must be a member of the Discord server specified by `GUILD_ID` to sign up or log in. It defaults to The Coalition's server, so change it for any other server. Setting it to `0` does not skip the check: it refuses every Discord login ("Sign-in is unavailable because the team's Discord server is not configured"), which leaves only the `/admin/` username/password login (a `createsuperuser` account) working. A refused rider returns to the login page with an error; one who is not in the server also gets a "Join here" link to `DISCORD_URL`. See [Authentication](authentication.md).
 
 ## Commands

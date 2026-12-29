@@ -450,8 +450,11 @@ CONSTANCE_ADDITIONAL_FIELDS = {
     "password_field": [
         "django.forms.fields.CharField",
         {
+            # Never sent back to the browser: see apps/accounts/secret_settings.py. Blank keeps the
+            # saved value, so it cannot be required.
             "widget": "django.forms.PasswordInput",
-            "widget_kwargs": {"render_value": True},
+            "widget_kwargs": {"attrs": {"autocomplete": "new-password", "placeholder": "Leave blank to keep"}},
+            "required": False,
         },
     ],
     "json_list_field": [

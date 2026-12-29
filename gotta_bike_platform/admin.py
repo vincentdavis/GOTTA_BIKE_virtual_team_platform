@@ -1,12 +1,24 @@
 """Admin configuration for gotta_bike_platform app."""
 
+from constance.admin import Config, ConstanceAdmin
 from django.contrib import admin
 from django_tasks_db.admin import DBTaskResultAdmin as DefaultDBTaskResultAdmin
 from django_tasks_db.models import DBTaskResult
 
+from apps.accounts.secret_settings import SecretKeepingConstanceForm
 from gotta_bike_platform.models import SiteSettings
 
 admin.site.unregister(DBTaskResult)
+admin.site.unregister([Config])
+
+
+class SecretKeepingConstanceAdmin(ConstanceAdmin):
+    """The settings page of the Django admin, which never shows a saved key or password."""
+
+    change_list_form = SecretKeepingConstanceForm
+
+
+admin.site.register([Config], SecretKeepingConstanceAdmin)
 
 
 @admin.register(DBTaskResult)

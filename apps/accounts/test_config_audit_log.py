@@ -42,14 +42,15 @@ def test_unchanged_settings_are_not_logged(admin_authed_client):
 
 
 @pytest.mark.django_db
-def test_secret_values_are_not_written_to_the_log(admin_authed_client):
+def test_secret_values_are_not_written_to_the_log(client, superuser):
     """The point is an audit trail, not a second copy of every credential."""
+    client.force_login(superuser)
     with patch("apps.accounts.views.logfire.info") as log:
-        admin_authed_client.post(
+        client.post(
             reverse("config_section_update", kwargs={"section_key": "strava"}),
             {"STRAVA_CLIENT_SECRET": "a-real-looking-secret-value"},
         )
 
-    for call in log.call_args_list:
-        if call.args and call.args[0] == "Site setting changed":
-            assert "a-real-looking-secret-value" not in str(call.kwargs)
+    changes = [call for call in log.call_args_list if call.args and call.args[0] == "Site setting changed"]
+    assert "STRAVA_CLIENT_SECRET" in [call.kwargs["setting"] for call in changes]
+    assert "a-real-looking-secret-value" not in str(changes)

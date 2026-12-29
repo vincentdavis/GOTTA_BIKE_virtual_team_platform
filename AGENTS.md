@@ -326,6 +326,8 @@ Runtime-configurable settings stored in database, editable via Django admin at `
 
 Settings are grouped: Team Identity, Zwift Credentials, API Keys, Permission Mappings (`PERM_*_ROLES` — JSON arrays of Discord role IDs), Discord Guild (`EVENT_ROLE_PREFIXES` — JSON array of allowed event prefix characters), Discord Roles/Channels, New Arrival Messages (support `{member}`/`{server}` placeholders), Verification (`CATEGORY_REQUIREMENTS` JSON, `*_DAYS` expiration settings, `VERIFICATION_FORM_MESSAGE` Markdown message shown on verification form), Google, Strava, Site Settings.
 
+**Keys and passwords** (type `password_field`; `apps/accounts/secret_settings.py`): never sent to a browser, superusers included — pages say Set / Not set, and blank keeps the saved value. Only a superuser changes one, or a setting in `SECRET_DESTINATIONS` (an address a key is sent to: add any new one, or whoever edits it can collect the key). A setting named `*_KEY`, `*TOKEN`, `*SECRET` or `*PASSWORD` must have the type (guarded in `test_secret_settings.py`).
+
 Usage: `from constance import config; config.SETTING_NAME`. Add new settings in `settings.py` under `CONSTANCE_CONFIG`.
 
 ### Site Image Settings
