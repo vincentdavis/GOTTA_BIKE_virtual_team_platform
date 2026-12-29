@@ -130,6 +130,8 @@
     </div>
   </div>
 
+  {% if captain_review %}{% include "events/_captain_role_review.html" %}{% endif %}
+
   {% if squads %}
   <div class="mb-4">
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -654,7 +656,7 @@
             <div><dt class="font-medium inline">Squad gender</dt> &mdash; <dd class="inline">Male, Female or COED. With <span class="font-medium">Enforce gender</span> on, a rider whose gender doesn't match is blocked (COED allows anyone).</dd></div>
             <div><dt class="font-medium inline">Discord channel / Audio channel</dt> &mdash; <dd class="inline">Where the squad coordinates. Riders reach these via the squad's Discord role.</dd></div>
             <div><dt class="font-medium inline">Squad Discord role</dt> &mdash; <dd class="inline">Added when a rider joins the squad and removed when they leave. This is the channel-access role.</dd></div>
-            <div><dt class="font-medium inline">Captain Discord role</dt> &mdash; <dd class="inline">Marks the squad's captains. Anyone holding it can manage this squad, the same as a named captain.</dd></div>
+            <div><dt class="font-medium inline">Captain Discord role</dt> &mdash; <dd class="inline">Marks the squad's captains. If no other squad in the event uses the same role, anyone holding it can manage this squad, the same as a named captain. If squads share it, only the named captains and vice captains can.</dd></div>
             <div><dt class="font-medium inline">Region role</dt> &mdash; <dd class="inline">An extra role added on join and removed on leave, unless the rider is still in another squad with the same region role.</dd></div>
             <div><dt class="font-medium inline">Regional coordinator role</dt> &mdash; <dd class="inline">This squad's coordinator, picked from the event's coordinator roles.</dd></div>
             <div><dt class="font-medium inline">Zwift category min / max</dt> &mdash; <dd class="inline">The category range for the squad (A is highest, E lowest; "min" is the lowest allowed). Each bound only blocks anyone when its <span class="font-medium">Enforce</span> box is ticked.</dd></div>
@@ -670,7 +672,8 @@
           <h4 class="font-semibold mb-2">Good to know</h4>
           <ul class="list-disc list-inside text-sm space-y-1">
             <li>Category and gender limits are checked <span class="font-medium">when you add a rider</span>. Tightening a limit later doesn't remove riders who are already in the squad.</li>
-            <li><span class="font-medium">Discord access</span> on each card checks that every rider has the squad and region roles, that captains and vice captains have the captain role, and that nobody else holds the squad or captain role. It reads the roles the bot last reported, so a change made in Discord shows up once the bot sees it. <span class="font-medium">Grant missing roles</span> only adds roles; it never removes one, and it can't help riders who have left the Discord server.</li>
+            <li><span class="font-medium">Discord access</span> on each card checks that every rider has the squad and region roles, that captains and vice captains have the captain role, and that nobody else holds the squad role or a captain role only this squad uses. It reads the roles the bot last reported, so a change made in Discord shows up once the bot sees it. <span class="font-medium">Grant missing roles</span> only adds roles; it never removes one, and it can't help riders who have left the Discord server.</li>
+            <li>A captain or vice captain of any squad may hold any captain role that squads in this event share. Anyone else holding one is listed at the top of this page, for people who can manage the event's Discord roles: <span class="font-medium">Remove role</span> takes it away in Discord, and <span class="font-medium">Keep</span> stops asking about them in this event.</li>
             <li>A squad's Discord role has to start with one of the event's role prefixes; the choices are filtered to match.</li>
             <li>The search box and the timezone filter combine, so you can narrow to one region and then search within it.</li>
             <li>Greyed-out items in the Actions menu are ones your roles don't cover &mdash; hover them to see what's required.</li>

@@ -16,10 +16,13 @@ A rider who has left the team's Discord server is counted on their own: they hol
 roles and none can be given to them until they rejoin.
 
 Two kinds of extra holder are flagged, because both open something up: someone with the
-squad role who is not on the squad can read its channel, and someone with the captain
-role who leads none of the squads using it holds a captain's role for nothing. A role
-can be shared, so "belongs" asks of every squad using it, in any event not yet over
-(``squad_roles``).
+squad role who is not on the squad can read its channel, and someone with a captain role
+only this squad uses can manage the squad. A squad role can be shared, so "belongs" asks
+of every squad using it, in any event not yet over (``squad_roles``).
+
+A *shared* captain role opens nothing by itself, so who holds one is not this squad's
+problem and is left off its card. Manage Squads asks about those people once, in the
+banner above the squads (``captain_roles.review``).
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from operator import or_
 from django.db.models import Q
 
 from apps.accounts.models import User
-from apps.events import signup_status, squad_roles
+from apps.events import captain_roles, signup_status, squad_roles
 
 # How many names a row spells out before it says "+N more".
 NAMES_SHOWN = 3
@@ -91,8 +94,7 @@ def _holder_check(label: str, role_id: str, role_name: str, should_hold: list[Us
 def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel_ids: set[str] | None) -> None:
     """Set ``squad.access`` (a SquadAccess, or None when the squad uses no roles) on each squad.
 
-    Two queries for the whole page whatever the number of squads: one for riders holding
-    any of the squads' roles, one for which leaders have left the server.
+    The number of queries is the same however many squads there are.
 
     Args:
         squads: An event's squads, with ``captains`` and ``vice_captains`` prefetched.
@@ -114,25 +116,25 @@ def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel
         user for leaders in leaders_by_squad.values() for user in leaders
     )
 
-    # Who may hold each role: every rider and leader of every squad using it as its squad
-    # role, and every leader of every squad using it as its captain role.
+    # Who may hold each squad role: every rider and leader of every squad using it.
     may_hold_squad_role: dict[str, set[int]] = defaultdict(set)
-    may_hold_captain_role: dict[str, set[int]] = defaultdict(set)
     for squad in squads:
         leader_ids = {user.pk for user in leaders_by_squad[squad.pk]}
         if squad.team_discord_role:
             role = str(squad.team_discord_role)
             may_hold_squad_role[role] |= leader_ids | {m["user"].pk for m in members_by_squad.get(squad.pk, [])}
-        if squad.discord_captain_role:
-            may_hold_captain_role[str(squad.discord_captain_role)] |= leader_ids
 
     # And every squad of any other event not yet over that uses the same role: next
     # season's event may be set up on this season's roles while this one is still running.
-    for kind, may_hold in (("squad", may_hold_squad_role), ("captain", may_hold_captain_role)):
-        for role, user_ids in squad_roles.earners(list(may_hold), kind).items():
-            may_hold[role] |= user_ids
+    for role, user_ids in squad_roles.earners(list(may_hold_squad_role), "squad").items():
+        may_hold_squad_role[role] |= user_ids
 
-    roles = set(may_hold_squad_role) | set(may_hold_captain_role)
+    # Captain roles only one squad uses: holding one lets you manage that squad.
+    may_hold_captain_role = captain_roles.may_hold(squads)
+    shared_captain = squad_roles.shared_captain_roles(squads)
+    rider_captain = captain_roles.rider_roles(squads)
+
+    roles = set(may_hold_squad_role) | (set(may_hold_captain_role) - shared_captain - rider_captain)
     holders_by_role: dict[str, list[User]] = defaultdict(list)
     if roles:
         for user in User.objects.filter(reduce(or_, (Q(discord_roles__has_key=role) for role in roles))):
@@ -169,9 +171,17 @@ def annotate(squads, members_by_squad: dict, *, role_names: dict, public_channel
                 Row("Squad role, not on squad", not extra, str(len(extra)) if extra else "none", _names(extra))
             )
             access.issues += len(extra)
-        if squad.discord_captain_role:
+        if squad.discord_captain_role and str(squad.discord_captain_role) not in shared_captain:
             role = str(squad.discord_captain_role)
-            extra = [user for user in holders_by_role[role] if user.pk not in may_hold_captain_role[role]]
+            if role in rider_captain:
+                # Naming every rider would bury the point: the role itself is the mistake.
+                access.rows.append(
+                    Row("Captain role clash", False, "riders get it too", "anyone with it can manage this squad")
+                )
+                access.issues += 1
+                extra = []
+            else:
+                extra = [user for user in holders_by_role[role] if user.pk not in may_hold_captain_role[role]]
             if extra:
                 access.rows.append(Row("Captain role, not a leader", False, str(len(extra)), _names(extra)))
                 access.issues += len(extra)

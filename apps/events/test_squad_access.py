@@ -160,6 +160,46 @@ def test_the_captain_role_on_someone_who_leads_nothing_is_flagged(event, user_mo
 
 
 @pytest.mark.django_db
+def test_another_squads_captain_is_flagged_on_a_captain_role_only_this_squad_uses(event, user_model) -> None:
+    """Holding it lets them manage this squad, so captaining elsewhere is no excuse."""
+    _squad(event, "Alpha")
+    bravo = _squad(event, "Bravo", discord_captain_role=1099)
+    bea = _rider(user_model, "bea", CAPTAIN_ROLE, "1099")
+    bravo.captains.add(bea)
+
+    checks = _check(event)
+
+    assert _rows(checks["Alpha"])["Captain role, not a leader"].names == "Bea Rider"
+    assert "Captain role, not a leader" not in _rows(checks["Bravo"])
+
+
+@pytest.mark.django_db
+def test_who_else_holds_a_shared_captain_role_is_not_the_cards_problem(event, user_model) -> None:
+    _squad(event, "Alpha")
+    _squad(event, "Bravo")
+    _rider(user_model, "dan", CAPTAIN_ROLE)
+
+    checks = _check(event)
+
+    for name in ("Alpha", "Bravo"):
+        assert "Captain role, not a leader" not in _rows(checks[name])
+        assert checks[name].issues == 0
+
+
+@pytest.mark.django_db
+def test_a_captain_role_riders_get_too_is_one_problem_not_a_list_of_riders(event, user_model) -> None:
+    squad = _squad(event, discord_captain_role=int(REGION_ROLE))
+    _join(squad, *(_rider(user_model, name, SQUAD_ROLE, REGION_ROLE) for name in ("ana", "ben", "cat")))
+
+    access = _check(event)["Alpha"]
+
+    rows = _rows(access)
+    assert rows["Captain role clash"].ok is False
+    assert "Captain role, not a leader" not in rows
+    assert access.issues == 1
+
+
+@pytest.mark.django_db
 def test_a_rider_who_left_discord_is_counted_apart_and_not_granted(event, user_model) -> None:
     squad = _squad(event)
     ana = _rider(user_model, "ana", SQUAD_ROLE, REGION_ROLE)

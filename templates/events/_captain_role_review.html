@@ -1,0 +1,121 @@
+{% comment %}
+  People who hold one of the event's captain roles but captain none of its squads
+  (captain_roles.review). Asked once here, not on every card using the role. The parent
+  passes captain_review and event; captain_role_review_view redraws it after each answer
+  with `redrawn` set, which keeps it open and moves focus to the next person in the list.
+{% endcomment %}
+<section id="captain-role-review" class="scroll-mt-20{% if captain_review.strays or captain_review.clashes or captain_review.kept %} mb-4{% endif %}"
+         aria-label="Captain roles to review"{% if focus_section %} tabindex="-1" autofocus{% endif %}>
+  {% if captain_review.strays or captain_review.clashes %}
+  <details class="group rounded-box border-2 border-warning bg-base-200"{% if redrawn %} open{% endif %}>
+    <summary class="flex flex-wrap items-center gap-3 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 shrink-0 text-warning" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+      </svg>
+      <span class="flex-1 basis-48 min-w-0">
+        {% with people=captain_review.strays|length clashes=captain_review.clashes|length leaderless=captain_review.leaderless|length %}
+        {% if people %}
+        <span class="block font-semibold">{{ people }} {{ people|pluralize:"person has,people have" }} a captain role but {{ people|pluralize:"captains,captain" }} no squad</span>
+        {% if clashes %}
+        <span class="block text-sm">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"is,are" }} also given to riders.</span>
+        {% endif %}
+        {% if leaderless %}
+        <span class="block text-sm text-base-content/80">{{ leaderless }} squad{{ leaderless|pluralize }} {{ leaderless|pluralize:"has,have" }} no captain set, so some people may just need assigning.</span>
+        {% endif %}
+        {% else %}
+        <span class="block font-semibold">{{ clashes }} captain role{{ clashes|pluralize }} {{ clashes|pluralize:"is,are" }} also given to riders</span>
+        {% endif %}
+        {% endwith %}
+      </span>
+      {# Looks like a button, but the whole summary is the control. #}
+      <span class="btn btn-sm btn-outline" aria-hidden="true"><span class="group-open:hidden">Review</span><span class="hidden group-open:inline">Hide</span></span>
+    </summary>
+    <div class="px-4 pb-4 space-y-4">
+      {% if captain_review.clashes %}
+      <ul class="space-y-2 text-sm">
+        {% for clash in captain_review.clashes %}
+        <li>
+          Riders are given {% if clash.role.name %}<span class="font-medium">@{{ clash.role.name }}</span>{% else %}role {{ clash.role.id }}{% endif %} too, but it is the captain role of
+          {% for squad in clash.squads %}<a href="#squad-{{ squad.pk }}" class="link">{{ squad.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}.
+          {% if clash.opens_squad %}Everyone who holds it can manage that squad.{% else %}So it can't show who is a captain.{% endif %}
+          Edit the squad{{ clash.squads|length|pluralize }} to pick another captain role.
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if captain_review.strays %}
+      <div>
+        <p class="text-sm text-base-content/80 mb-2">
+          Captains and vice captains of any squad here are left out.
+          <span class="font-medium">Keep</span> stops asking about someone in this event.
+          <span class="font-medium">Remove role</span> takes it away in Discord.
+        </p>
+        <ul class="divide-y divide-base-content/20">
+          {% for holder in captain_review.strays %}
+          {% with name=holder.user.get_full_name|default:holder.user.discord_username|default:holder.user.username %}
+          <li class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 scroll-my-24"{% if holder.focused %} tabindex="-1" autofocus{% endif %}>
+            <div class="flex-1 basis-40 min-w-0 break-words">
+              <span class="font-medium">{{ name }}</span>
+              <span class="block text-sm text-base-content/80">{% for role in holder.roles %}{% if role.name %}@{{ role.name }}{% else %}Role {{ role.id }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+              {% if holder.rides_for %}
+              <span class="block text-sm text-base-content/80">Rides for {% for squad in holder.rides_for %}<a href="#squad-{{ squad.pk }}" class="link">{{ squad.name }}</a>{% if squad in captain_review.leaderless %} (no captain set){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+              {% endif %}
+            </div>
+            <div class="flex gap-2">
+              <form method="post" action="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+                    hx-post="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+                    hx-target="#captain-role-review" hx-swap="outerHTML" hx-disabled-elt="find button">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="keep">
+                <button type="submit" class="btn btn-sm btn-outline" aria-label="Keep the captain role for {{ name }}">Keep</button>
+              </form>
+              <form method="post" action="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+                    hx-post="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+                    hx-target="#captain-role-review" hx-swap="outerHTML" hx-disabled-elt="find button"
+                    hx-confirm="Remove {% for role in holder.roles %}{% if role.name %}@{{ role.name }}{% else %}role {{ role.id }}{% endif %}{% if not forloop.last %} and {% endif %}{% endfor %} from {{ name }} in Discord?">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="remove">
+                <button type="submit" class="btn btn-sm btn-outline" aria-label="Remove role{{ holder.roles|length|pluralize }} from {{ name }}">Remove role{{ holder.roles|length|pluralize }}</button>
+              </form>
+            </div>
+          </li>
+          {% endwith %}
+          {% endfor %}
+        </ul>
+      </div>
+      {% if captain_review.leaderless %}
+      <p class="text-sm">
+        <span class="font-medium">Squads with no captain:</span>
+        {% for squad in captain_review.leaderless %}<a href="#squad-{{ squad.pk }}" class="link">{{ squad.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+      </p>
+      {% endif %}
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+  {% if captain_review.kept %}
+  {# Quiet on purpose: these are answered. It is here so an answer can be taken back. #}
+  <details class="mt-2 text-sm"{% if redrawn == "unkeep" %} open{% endif %}>
+    <summary class="cursor-pointer py-1 text-base-content/80">{{ captain_review.kept|length }} {{ captain_review.kept|length|pluralize:"person keeps,people keep" }} a captain role without captaining</summary>
+    <ul class="divide-y divide-base-content/20">
+      {% for holder in captain_review.kept %}
+      {% with name=holder.user.get_full_name|default:holder.user.discord_username|default:holder.user.username %}
+      <li class="flex flex-wrap items-center gap-x-3 gap-y-2 py-2 scroll-my-24"{% if holder.focused %} tabindex="-1" autofocus{% endif %}>
+        <div class="flex-1 basis-40 min-w-0 break-words">
+          <span class="font-medium">{{ name }}</span>
+          <span class="block text-base-content/80">{% for role in holder.roles %}{% if role.name %}@{{ role.name }}{% else %}Role {{ role.id }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</span>
+        </div>
+        <form method="post" action="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+              hx-post="{% url 'events:captain_role_review' event.pk holder.user.pk %}"
+              hx-target="#captain-role-review" hx-swap="outerHTML" hx-disabled-elt="find button">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="unkeep">
+          <button type="submit" class="btn btn-sm btn-outline" aria-label="Undo keeping the captain role for {{ name }}">Undo</button>
+        </form>
+      </li>
+      {% endwith %}
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>

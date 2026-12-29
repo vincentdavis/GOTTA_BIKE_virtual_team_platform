@@ -19,7 +19,7 @@ from django.core.cache import cache
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -49,6 +49,7 @@ from apps.accounts.discord_service import (
 from apps.accounts.models import Permissions, User
 from apps.events import (
     availability_schedules,
+    captain_roles,
     ds_service,
     grid_defaults,
     rider_stats,
@@ -74,6 +75,7 @@ from apps.events.models import (
     AvailabilitySlotSelection,
     Event,
     EventSignup,
+    KeptCaptainRole,
     SheetStage,
     SignupQuestion,
     SignupStatus,
@@ -2417,6 +2419,8 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     # one without belonging. Read from the roles the bot reported, so no Discord calls.
     squad_access.annotate(squads, squad_members_data, role_names=role_names, public_channel_ids=public_channel_ids)
 
+    can_manage_roles = _can_manage_event_roles(request.user, event)
+
     # Filter options — only the values actually in use by this event's squads.
     squad_timezones = sorted({s.squad_timezone for s in squads if s.squad_timezone})
     squad_genders = sorted({s.gender for s in squads if s.gender})
@@ -2429,7 +2433,9 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
             "squads": squads,
             "event_role_name": event_role_name,
             "can_manage_all": can_manage_all,
-            "can_manage_roles": _can_manage_event_roles(request.user, event),
+            "can_manage_roles": can_manage_roles,
+            # The banner about people who hold a captain role but captain nothing.
+            "captain_review": captain_roles.review(event, squads) if can_manage_roles else None,
             # The Assign Riders page is event_admin-only (stricter than can_manage_all, which
             # also covers head captains and coordinators). Mirror its gate exactly so the
             # button isn't shown to people who would just get a 403.
@@ -6938,8 +6944,9 @@ def _build_squad_role_audit(event: Event, role_names: dict[str, str]) -> list[di
     A role can be shared -- one captain role for every squad's captains, or another
     event's squads set up on the same roles -- so ``extra`` asks of every squad using the
     role, not just this one: someone who earns it from any of them (``squad_roles``, plus
-    this event's own squads in case it has ended) is not drift. ``missing`` stays this
-    squad's own people.
+    this event's own squads in case it has ended) is not drift. Captains may hold any of
+    the event's shared captain roles, and people an admin chose to keep are not drift
+    either (``captain_roles.may_hold``). ``missing`` stays this squad's own people.
 
     ``regional_coordinator_role`` is left out on purpose: coordinating is a job rather
     than a consequence of squad membership, so measuring it against the roster would
@@ -6986,10 +6993,9 @@ def _build_squad_role_audit(event: Event, role_names: dict[str, str]) -> list[di
         members, leaders = members_by_squad.get(squad.pk, set()), leaders_by_squad[squad.pk]
         if squad.team_discord_role:
             earned["squad"][str(squad.team_discord_role)] |= members | leaders
-        if squad.discord_captain_role:
-            earned["captain"][str(squad.discord_captain_role)] |= leaders
         if squad.region_role:
             earned["region"][str(squad.region_role)] |= members
+    earned["captain"] = captain_roles.may_hold(squads)
 
     def _cell(role_id: int, expected_ids: set[int], *, label: str, kind: str) -> dict:
         """Build one role column for a squad.
@@ -7158,13 +7164,17 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     # out of that squad.
     should_hold_squad_role = squad_roles.earners([s.team_discord_role for s in role_squads], "squad")
     should_hold_captain_role = squad_roles.earners([s.discord_captain_role for s in with_captain_role], "captain")
-    for sq in event.squads.prefetch_related("captains", "vice_captains"):
+    all_squads = list(event.squads.prefetch_related("captains", "vice_captains"))
+    for sq in all_squads:
         leaders = {u.pk for u in sq.captains.all()} | {u.pk for u in sq.vice_captains.all()}
         if sq.team_discord_role:
             members = {uid for uid, squad_ids in squad_member_map.items() if sq.pk in squad_ids}
             should_hold_squad_role[str(sq.team_discord_role)] |= members | leaders
         if sq.discord_captain_role:
             should_hold_captain_role[str(sq.discord_captain_role)] |= leaders
+    # Wider than "should": a captain holding another region's captain role is not a mistake,
+    # but one without it is not missing anything either.
+    may_hold_captain_role = captain_roles.may_hold(all_squads)
 
     # Enrich each signup with per-squad role status
     for entry in enriched_signups:
@@ -7182,11 +7192,12 @@ def discord_roles_view(request: HttpRequest, event_pk: int) -> HttpResponse:
             for squad in role_squads
         ]
         # A captain role is measured against captaincy, not membership: riding in a squad
-        # does not make you its captain.
+        # does not make you its captain. ``flagged`` is a holder who should not be one.
         entry["captain_role_status"] = [
             {
                 "squad": squad,
                 "should_hold": user.pk in should_hold_captain_role.get(str(squad.discord_captain_role), set()),
+                "flagged": user.pk not in may_hold_captain_role.get(str(squad.discord_captain_role), set()),
                 "has_role": user.has_discord_role(squad.discord_captain_role),
             }
             for squad in captain_role_squads
@@ -7855,6 +7866,103 @@ def squad_grant_roles_view(request: HttpRequest, event_pk: int, squad_pk: int) -
     else:
         messages.success(request, f"Gave {given} Discord role{'' if given == 1 else 's'} on {squad.name}.")
     return redirect(f"{reverse('events:squad_manage', args=[event_pk])}#squad-{squad.pk}")
+
+
+@require_POST
+@login_required
+@team_member_required()
+def captain_role_review_view(request: HttpRequest, event_pk: int, user_id: int) -> HttpResponse:
+    """Answer the Manage Squads banner about one person holding a captain role.
+
+    ``action`` is "remove" (take the roles away in Discord), "keep" (they are meant to
+    have them, so stop asking) or "unkeep" (ask again). It acts only on the roles the
+    banner would list for them now, never on ids from the request: someone made a captain
+    since the page was opened is off the list and keeps their role.
+
+    Allowed for whoever can manage the event's Discord roles.
+
+    Args:
+        request: The HTTP request.
+        event_pk: The event primary key.
+        user_id: The person's primary key.
+
+    Returns:
+        The redrawn banner for HTMX, otherwise a redirect to Manage Squads.
+
+    Raises:
+        PermissionDenied: If the user cannot manage the event's roles.
+
+    """
+    event = get_object_or_404(Event, pk=event_pk)
+    if not _can_manage_event_roles(request.user, event):
+        from django.core.exceptions import PermissionDenied
+
+        raise PermissionDenied("You need Assign Roles permission or the Head Captain role for this event.")
+
+    action = request.POST.get("action")
+    if action not in ("keep", "remove", "unkeep"):
+        return HttpResponseBadRequest("Unknown action.")
+
+    squads = list(event.squads.prefetch_related("captains", "vice_captains").order_by("name"))
+    review = captain_roles.review(event, squads)
+    listed = review.kept if action == "unkeep" else review.strays
+    position = next((i for i, holder in enumerate(listed) if holder.user.pk == user_id), None)
+    if position is None:
+        messages.info(request, "That was already dealt with, so nothing was changed.")
+    else:
+        holder = listed[position]
+        name = captain_roles.display_name(holder.user)
+        role_ids = [int(role.id) for role in holder.roles]
+        kept = KeptCaptainRole.objects.filter(event=event, user=holder.user, role_id__in=role_ids)
+        roles = "role" if len(role_ids) == 1 else "roles"
+        if action == "keep":
+            for role_id in role_ids:
+                KeptCaptainRole.objects.get_or_create(
+                    event=event, user=holder.user, role_id=role_id, defaults={"kept_by": request.user}
+                )
+            messages.success(request, f"{name} keeps the captain {roles}.")
+        elif action == "unkeep":
+            kept.delete()
+            messages.success(request, f"{name} is back on the list to review.")
+        else:
+            failed = [
+                role_id
+                for role_id in role_ids
+                if not _unassign_discord_role(holder.user, role_id, admin_user_id=request.user.id)
+            ]
+            if failed:
+                messages.warning(
+                    request,
+                    f"Discord did not remove the captain {roles} from {name}. "
+                    "The bot may lack permission to manage it. Check its place in Discord's role list.",
+                )
+            else:
+                messages.success(request, f"Removed the captain {roles} from {name}.")
+        logfire.info(
+            "Captain role review answered",
+            event_id=event_pk,
+            action=action,
+            target_user_id=user_id,
+            role_ids=[str(role_id) for role_id in role_ids],
+            admin_user_id=request.user.id,
+        )
+
+    if not request.headers.get("HX-Request"):
+        return redirect(f"{reverse('events:squad_manage', args=[event_pk])}#captain-role-review")
+    # The button just pressed is gone, so put the focus on whoever took its place in the
+    # list -- or on the section, when the list is empty.
+    review = captain_roles.review(event, squads)
+    remaining = review.kept if action == "unkeep" else review.strays
+    if remaining:
+        remaining[min(position or 0, len(remaining) - 1)].focused = True
+    response = render(
+        request,
+        "events/_captain_role_review.html",
+        {"event": event, "captain_review": review, "redrawn": action, "focus_section": not remaining},
+    )
+    stored = [{"message": str(m), "tags": m.tags} for m in messages.get_messages(request)]
+    response["HX-Trigger"] = json.dumps({"showToast": stored})
+    return response
 
 
 @require_GET

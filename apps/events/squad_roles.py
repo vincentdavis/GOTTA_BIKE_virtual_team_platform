@@ -6,7 +6,8 @@ set up on this season's squad roles. So "should this rider hold the role?" is as
 every squad that uses it, not of one:
 
 * the squad role is earned by riding in, or leading, any squad using it as its squad role;
-* the captain role by captaining or vice-captaining any squad using it as its captain role;
+* the captain role by captaining or vice-captaining any squad using it as its captain role
+  (who may hold one *without* earning it here is ``captain_roles.may_hold``);
 * the region role by riding in any squad using it as its region role.
 
 Only squads of events that have not ended count. An ended event's rosters stay in the
@@ -25,13 +26,23 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
-from apps.events.models import Squad, SquadMember
+from apps.events.models import Event, Squad, SquadMember
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
 #: Which Squad field holds each kind of role.
 ROLE_FIELDS = {"squad": "team_discord_role", "captain": "discord_captain_role", "region": "region_role"}
+
+
+def live_events():
+    """Return events that have not ended (ending today still counts).
+
+    Returns:
+        An Event queryset.
+
+    """
+    return Event.objects.filter(end_date__gte=timezone.localdate())
 
 
 def live_squads():

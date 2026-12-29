@@ -1727,6 +1727,66 @@ class SquadMember(models.Model):
         return f"{self.squad.name} - {self.user}"
 
 
+class KeptCaptainRole(models.Model):
+    """Someone meant to hold a captain role without captaining a squad.
+
+    Manage Squads asks about anyone holding one of the event's captain roles while
+    captaining none of its squads (``captain_roles.review``). Pressing Keep there makes one
+    of these, and they are not asked about again for that role in that event.
+
+    Attributes:
+        event: The event whose captain role it is.
+        user: Who keeps the role.
+        role_id: The Discord role ID.
+        kept_by: Who pressed Keep.
+        created_at: When they pressed it.
+
+    """
+
+    retention = RetentionPolicy.cascade(
+        "An answer about one person's Discord role in one event. Goes with either: both the user and the "
+        "event are CASCADE."
+    )
+
+    event = models.ForeignKey(
+        Event, on_delete=models.CASCADE, related_name="kept_captain_roles", help_text="The event"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="kept_captain_roles",
+        help_text="Who keeps the role",
+    )
+    role_id = models.BigIntegerField(help_text="Discord role ID of the captain role they keep")
+    kept_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Who chose to keep it",
+    )
+    created_at = models.DateTimeField(default=timezone.now, help_text="When it was kept")
+
+    class Meta:
+        """Meta options for KeptCaptainRole model."""
+
+        constraints = [  # noqa: RUF012
+            models.UniqueConstraint(fields=["event", "user", "role_id"], name="unique_kept_captain_role")
+        ]
+        verbose_name = "Kept Captain Role"
+        verbose_name_plural = "Kept Captain Roles"
+
+    def __str__(self) -> str:
+        """Return who keeps which role.
+
+        Returns:
+            String in format "User keeps role 123 (Event)".
+
+        """
+        return f"{self.user} keeps role {self.role_id} ({self.event})"
+
+
 # How long after notifying a squad about a sheet before it can be done again. The re-post
 # @-mentions the whole squad role, so the thing being rate-limited is everyone's phone, not
 # a row in a table. Long enough that a double-click or two captains acting on the same

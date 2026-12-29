@@ -34,6 +34,7 @@ from apps.events.views import (
     availability_template_create_view,
     availability_template_delete_view,
     availability_template_share_view,
+    captain_role_review_view,
     discord_roles_view,
     event_all_races_view,
     event_bot_role_check_view,
@@ -184,6 +185,11 @@ urlpatterns = [
         "<int:event_pk>/squads/<int:squad_pk>/regenerate-token/",
         squad_regenerate_token_view,
         name="squad_regenerate_token",
+    ),
+    path(
+        "<int:event_pk>/captain-roles/<int:user_id>/",
+        captain_role_review_view,
+        name="captain_role_review",
     ),
     path(
         "<int:event_pk>/squads/<int:squad_pk>/grant-roles/",

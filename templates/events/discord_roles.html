@@ -219,7 +219,12 @@ details[open] .details-arrow { transform: rotate(90deg); }
               {% endfor %}
               {% for crs in entry.captain_role_status %}
               <td class="text-center">
+                {# Holding it is judged by who may (any captain, for a shared role); not holding it by who should. #}
+                {% if crs.has_role %}
+                {% include "events/_squad_captain_role_cell.html" with event_pk=event.pk squad_pk=crs.squad.pk member_user_pk=entry.user.pk has_role=crs.has_role not_member=crs.flagged|yesno:"1," %}
+                {% else %}
                 {% include "events/_squad_captain_role_cell.html" with event_pk=event.pk squad_pk=crs.squad.pk member_user_pk=entry.user.pk has_role=crs.has_role not_member=crs.should_hold|yesno:",1" %}
+                {% endif %}
               </td>
               {% endfor %}
               {% for tzs in entry.timezone_role_status %}
