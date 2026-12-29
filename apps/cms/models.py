@@ -7,6 +7,8 @@ from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.accounts.markdown_safe import validate_page_markdown, validate_site_markdown
+from apps.cms.validators import validate_accordions, validate_cards
 from gotta_bike_platform.retention import RetentionPolicy
 
 
@@ -76,6 +78,7 @@ class Page(models.Model):
     # Content
     content = models.TextField(
         blank=True,
+        validators=[validate_page_markdown],
         help_text="Main content in Markdown format",
     )
 
@@ -97,6 +100,7 @@ class Page(models.Model):
     )
     hero_subtitle = models.TextField(
         blank=True,
+        validators=[validate_site_markdown],
         help_text="Hero section subtitle (supports Markdown)",
     )
 
@@ -104,6 +108,7 @@ class Page(models.Model):
     cards_above = models.JSONField(
         default=list,
         blank=True,
+        validators=[validate_cards],
         help_text=(
             'Cards above content. Format: [{"icon": "...", "title": "...", '
             '"description": "...", "link_url": "...", "link_text": "...", "link_new_tab": true}]'
@@ -112,6 +117,7 @@ class Page(models.Model):
     cards_below = models.JSONField(
         default=list,
         blank=True,
+        validators=[validate_cards],
         help_text=(
             'Cards below content. Format: [{"icon": "...", "title": "...", '
             '"description": "...", "link_url": "...", "link_text": "...", "link_new_tab": true}]'
@@ -122,6 +128,7 @@ class Page(models.Model):
     accordions = models.JSONField(
         default=list,
         blank=True,
+        validators=[validate_accordions],
         help_text='Accordion items. Format: [{"title": "...", "content": "...", "open": false}]',
     )
 

@@ -71,10 +71,9 @@ Discord confirms membership only when a rider signs in, but a session outlives t
 
 ### Outside the guild rule
 
-These are deliberate, by owner decision:
+This is deliberate, by owner decision:
 
 - **`/admin/` login**: Django's own login view and `ModelBackend`, not allauth, so none of the Discord checks apply. It is meant for staff, who are also exempt from the sign-out above.
-- **Magic links** (`/m/`): single-use links valid for 5 minutes, minted by the Discord bot's `/team_links` command (`GET /api/dbot/team_links`). A link signs its user in without a guild check. If that user has left the server, the middleware signs them out on the following request.
 
 ## Closed allauth Routes
 
@@ -141,7 +140,7 @@ The user is not in the Discord server specified by `GUILD_ID`. They need to:
 
 ### "Sign-in is unavailable because the team's Discord server is not configured."
 
-`GUILD_ID` is `0`. Set it to the server's ID. Until then, only the `/admin/` login signs anyone in (the bot API, and so its magic links, refuses a guild ID that does not match `GUILD_ID`).
+`GUILD_ID` is `0`. Set it to the server's ID. Until then, only the `/admin/` login signs anyone in.
 
 ### "Failed to verify Discord server membership. Please try again."
 

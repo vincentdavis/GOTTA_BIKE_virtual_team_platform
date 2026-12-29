@@ -1,17 +1,16 @@
 """Template tags and filters for accounts app."""
 
-import functools
 import json
 from typing import TYPE_CHECKING
 
-import markdown
 from django import template
 from django.templatetags.static import static
 from django.utils.safestring import mark_safe
 
-from apps.accounts.markdown_safe import render_untrusted_markdown
+from apps.accounts.markdown_safe import render_site_markdown, render_untrusted_markdown
 from apps.accounts.permission_registry import get_permission_help
 from gotta_bike_platform.url_utils import http_url as _http_url
+from gotta_bike_platform.url_utils import site_url as _site_url
 
 if TYPE_CHECKING:
     from decimal import Decimal
@@ -31,6 +30,20 @@ def http_url(value: object) -> str:
 
     """
     return _http_url(value)
+
+
+@register.filter
+def site_url(value: object) -> str:
+    """Pass an address only if it is web, email or same-site; see ``gotta_bike_platform.url_utils``.
+
+    Args:
+        value: The address as stored.
+
+    Returns:
+        The address, or "" -- so ``{% if value|site_url %}`` drops the link entirely.
+
+    """
+    return _site_url(value)
 
 
 ZP_CATEGORY_EMOJI_FIELDS = {
@@ -121,27 +134,33 @@ def permission_help(constance_key: str) -> dict | None:
 
 @register.filter
 def render_markdown(value: str) -> str:
-    """Render markdown text as HTML.
+    """Render Markdown written by the people who run the site. HTML in it shows as text.
+
+    For event descriptions, announcements and the like. See :mod:`apps.accounts.markdown_safe`
+    for what is allowed, and :func:`render_markdown_untrusted` for text a rider can type.
 
     Args:
         value: Markdown text to render.
 
     Returns:
-        Rendered HTML marked as safe.
+        Sanitised HTML marked as safe.
 
     """
-    if not value:
-        return ""
-    # Convert markdown to HTML, enabling useful extensions
-    html = markdown.markdown(
-        value,
-        extensions=[
-            "nl2br",       # Convert newlines to <br>
-            "sane_lists",  # Better list handling
-            "tables",      # Support tables
-        ],
-    )
-    return mark_safe(html)  # noqa: S308  # trusted admin-authored markdown (CMS/announcements)
+    return mark_safe(render_site_markdown(value))  # noqa: S308  # sanitised by markdown_safe allowlist
+
+
+@register.filter
+def render_page_markdown(value: str) -> str:
+    """Render the body of a site page: :func:`render_markdown` plus code blocks, footnotes and anchors.
+
+    Args:
+        value: Markdown text to render.
+
+    Returns:
+        Sanitised HTML marked as safe.
+
+    """
+    return mark_safe(render_site_markdown(value, page=True))  # noqa: S308  # sanitised by markdown_safe allowlist
 
 
 @register.filter
@@ -150,9 +169,9 @@ def render_markdown_untrusted(value: str) -> str:
 
     Use this -- never :func:`render_markdown` -- for any text a rider can type
     (ticket details and resolutions, membership-application messages,
-    availability-grid descriptions). Python-Markdown passes raw HTML straight
-    through, so the unsanitised filter would let a rider store a script in a page
-    an admin later opens. See :mod:`apps.accounts.markdown_safe` for the allowlist.
+    availability-grid descriptions). It allows less: no images, which would report
+    each reader's address to a host the rider chose, and its links are marked
+    nofollow. See :mod:`apps.accounts.markdown_safe` for the allowlist.
 
     Args:
         value: Markdown text to render.
@@ -181,38 +200,10 @@ def render_markdown_inline(value: str) -> str:
         Rendered inline HTML marked as safe.
 
     """
-    if not value:
-        return ""
-    return mark_safe(_inline_markdown_html(str(value)))  # noqa: S308  # trusted admin-authored markdown (signup questions)
-
-
-@functools.lru_cache(maxsize=1024)
-def _inline_markdown_html(value: str) -> str:
-    """Render one inline markdown string; see :func:`render_markdown_inline`.
-
-    Cached because the same few strings are rendered over and over: the signup table repeats a
-    question's label in every rider's Answers cell, and each render builds a new Markdown
-    instance, so a big event spent most of a second on the same handful of labels. The output
-    depends on the text alone, and the cache is bounded.
-
-    Args:
-        value: Markdown text to render.
-
-    Returns:
-        The HTML, with a lone wrapping paragraph unwrapped.
-
-    """
-    html = markdown.markdown(
-        value,
-        extensions=[
-            "nl2br",       # Convert newlines to <br>
-            "sane_lists",  # Better list handling
-            "tables",      # Support tables
-        ],
-    ).strip()
+    html = render_site_markdown(value).strip()
     if html.startswith("<p>") and html.endswith("</p>") and html.count("<p>") == 1:
         html = html[len("<p>") : -len("</p>")]
-    return html
+    return mark_safe(html)  # noqa: S308  # sanitised by markdown_safe allowlist
 
 
 @register.filter

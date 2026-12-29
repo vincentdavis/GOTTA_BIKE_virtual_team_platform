@@ -7,8 +7,8 @@ their sign-in: ``record`` swallows database errors and logs them.
 Two endings are left out on purpose. A Cancel on Discord's screen is the rider changing their
 mind. A blocked account is refused silently, and a count every member can read would say so.
 
-A login through a magic link, or the admin's own login form, is not counted either: neither
-touches Discord, and this answers "can people sign in with Discord?".
+A login through the admin's own form is not counted either: it does not touch Discord, and this
+answers "can people sign in with Discord?".
 """
 
 import logfire

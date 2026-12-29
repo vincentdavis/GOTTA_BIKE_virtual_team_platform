@@ -1,7 +1,6 @@
 """Views for GOTTA_BIKE_virtual_team_platform project."""
 
 import logfire
-import markdown
 from allauth.account.views import login as allauth_login
 from constance import config
 from django.contrib import messages
@@ -63,32 +62,13 @@ def home(request):
             logfire.warning("HOME_PAGE_SLUG configured but page not found or not published", slug=slug)
             return render(request, "index.html")
 
-        content_html = ""
-        if page.content:
-            content_html = markdown.markdown(
-                page.content,
-                extensions=["extra", "codehilite", "toc", "nl2br", "tables"],
-            )
-
-        hero_subtitle_html = ""
-        if page.hero_subtitle:
-            hero_subtitle_html = markdown.markdown(
-                page.hero_subtitle,
-                extensions=["nl2br"],
-            )
-
         logfire.info(
             "Home page served from CMS",
             slug=slug,
             page_id=page.id,
             is_authenticated=request.user.is_authenticated,
         )
-        context = {
-            "page": page,
-            "content_html": content_html,
-            "hero_subtitle_html": hero_subtitle_html,
-        }
-        return render(request, "cms/page_detail.html", context)
+        return render(request, "cms/page_detail.html", {"page": page})
 
     return render(request, "index.html")
 

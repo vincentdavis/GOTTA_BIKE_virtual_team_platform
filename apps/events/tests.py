@@ -2439,8 +2439,10 @@ def test_render_markdown_inline_filter() -> None:
 
     # A single line renders inline — the wrapping <p> is stripped.
     assert render_markdown_inline("**bold** text") == "<strong>bold</strong> text"
-    # Links render.
-    assert '<a href="https://x.test">rules</a>' in render_markdown_inline("[rules](https://x.test)")
+    # Links render, and one to another site opens in a new tab.
+    assert '<a href="https://x.test" target="_blank" rel="noopener">rules</a>' in render_markdown_inline(
+        "[rules](https://x.test)"
+    )
     # Empty input stays empty.
     assert render_markdown_inline("") == ""
     # Multi-paragraph content keeps its block <p> wrappers (not unwrapped).

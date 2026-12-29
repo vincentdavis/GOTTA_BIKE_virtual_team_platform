@@ -1,0 +1,23 @@
+{# showMarkdownPreview(pane, text): fill a preview pane with text as the saved page will show it. #}
+{# Rendered by the server so it goes through the same sanitiser: text already saved by someone else is previewed here too. #}
+<script>
+function showMarkdownPreview(pane, text) {
+  // Only the latest request may fill the pane: an earlier, slower one would show old text.
+  var request = pane.markdownPreview = {};
+  var fill = function(change) { if (pane.markdownPreview === request) change(); };
+  pane.textContent = 'Loading preview…';
+  fetch('{% url "markdown_preview" %}', {
+    method: 'POST',
+    headers: { 'X-CSRFToken': '{{ csrf_token }}' },
+    body: new URLSearchParams({ text: text })
+  }).then(function(response) {
+    // A signed-out session answers with a redirect to the login page, which is not a preview.
+    if (!response.ok || response.redirected) throw new Error(response.status);
+    return response.text();
+  }).then(function(html) {
+    fill(function() { pane.innerHTML = html; });
+  }).catch(function() {
+    fill(function() { pane.textContent = 'The preview could not be loaded. Reload the page and try again.'; });
+  });
+}
+</script>

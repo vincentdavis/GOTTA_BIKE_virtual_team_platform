@@ -1,10 +1,10 @@
 """Markdown written by ordinary users must not be able to run script.
 
-``render_markdown`` renders markdown and marks it safe without sanitising, which is
-sound only for admin-authored text. Python-Markdown passes raw HTML through, so the
-same filter on rider-authored text (ticket details, application messages) is stored
-XSS against whoever reads the page -- often an admin. ``render_markdown_untrusted``
-renders the same markdown and then strips everything outside an allowlist.
+Python-Markdown passes raw HTML through, so its output on rider-authored text (ticket
+details, application messages) is stored XSS against whoever reads the page -- often an
+admin. ``render_markdown_untrusted`` renders the markdown and then strips everything
+outside an allowlist. Text written by staff has its own, wider renderer, covered in
+``test_site_markdown.py``.
 """
 
 from html.parser import HTMLParser
@@ -12,7 +12,7 @@ from html.parser import HTMLParser
 import pytest
 
 from apps.accounts.markdown_safe import render_untrusted_markdown
-from apps.accounts.templatetags.accounts_tags import render_markdown, render_markdown_untrusted
+from apps.accounts.templatetags.accounts_tags import render_markdown_untrusted
 
 XSS_PAYLOADS = [
     # Raw tags with event handlers
@@ -223,14 +223,3 @@ def test_filter_marks_sanitised_output_safe() -> None:
     assert hasattr(out, "__html__")  # SafeString
     assert "<strong>bold</strong>" in out
     assert "<script" not in out
-
-
-def test_trusted_filter_is_still_deliberately_unsanitised() -> None:
-    """`render_markdown` keeps passing raw HTML through -- admin-authored only.
-
-    Pinned so the distinction between the two filters stays a decision rather than
-    an accident: if this ever starts failing because `render_markdown` gained a
-    sanitiser, that is an improvement, but the trust comment above it must be
-    updated to match, and user-authored content must still use the untrusted filter.
-    """
-    assert "<img" in render_markdown('<img src=x onerror="alert(1)">')

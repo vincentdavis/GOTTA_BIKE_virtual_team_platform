@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from apps.accounts.markdown_safe import validate_site_markdown
 from apps.events.squad_tags import tags_in_event
 from gotta_bike_platform.retention import RetentionPolicy
 
@@ -121,7 +122,9 @@ class Event(models.Model):
         ),
     )
     title = models.CharField(max_length=200, help_text="Event title")
-    description = models.TextField(blank=True, help_text="Event description (supports Markdown)")
+    description = models.TextField(
+        blank=True, validators=[validate_site_markdown], help_text="Event description (supports Markdown)"
+    )
     start_date = models.DateField(help_text="Event start date")
     end_date = models.DateField(help_text="Event end date")
     visible = models.BooleanField(default=True, help_text="Whether the event is visible to team members")
@@ -130,7 +133,9 @@ class Event(models.Model):
         default=False,
         help_text="Let all logged-in members expand the signup list (names only); admins see full details",
     )
-    signup_instructions = models.TextField(blank=True, help_text="Instructions shown at the top of the signup form")
+    signup_instructions = models.TextField(
+        blank=True, validators=[validate_site_markdown], help_text="Instructions shown at the top of the signup form"
+    )
     timezone_options = models.JSONField(
         default=_default_timezone_options,
         blank=True,
@@ -896,7 +901,9 @@ class SignupQuestion(models.Model):
         related_name="signup_questions",
         help_text="The event this signup question belongs to",
     )
-    label = models.CharField(max_length=200, help_text="The question shown to riders")
+    label = models.CharField(
+        max_length=200, validators=[validate_site_markdown], help_text="The question shown to riders"
+    )
     question_type = models.CharField(
         max_length=20,
         choices=Type.choices,
@@ -909,7 +916,12 @@ class SignupQuestion(models.Model):
         help_text="Choices for single/multiple-choice questions (ignored for text and yes/no)",
     )
     required = models.BooleanField(default=False, help_text="Riders must answer before signing up")
-    help_text = models.CharField(max_length=300, blank=True, help_text="Optional helper text shown under the question")
+    help_text = models.CharField(
+        max_length=300,
+        blank=True,
+        validators=[validate_site_markdown],
+        help_text="Optional helper text shown under the question",
+    )
     order = models.PositiveSmallIntegerField(default=0, help_text="Display order (lower numbers first)")
     created_at = models.DateTimeField(default=timezone.now, help_text="When the question was created")
     updated_at = models.DateTimeField(auto_now=True, help_text="When the question was last updated")

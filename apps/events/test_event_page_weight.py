@@ -11,7 +11,7 @@ from datetime import date, timedelta
 import pytest
 from django.urls import reverse
 
-from apps.accounts.templatetags import accounts_tags
+from apps.accounts import markdown_safe
 from apps.events.models import Event, EventSignup, SignupQuestion, Squad, SquadMember
 
 
@@ -74,12 +74,12 @@ def test_a_question_label_is_rendered_once_however_many_riders_answered(client, 
     for name in ("ana", "bea", "cleo"):
         _signup(user_model, event, name, custom_answers={str(question.pk): ["Tue"]})
     client.force_login(event_admin)
-    accounts_tags._inline_markdown_html.cache_clear()
+    markdown_safe._render_site_markdown.cache_clear()
 
     body = client.get(reverse("events:event_detail", args=[event.pk])).content.decode()
 
     assert body.count("Which <strong>days</strong>?") >= 3
-    assert accounts_tags._inline_markdown_html.cache_info().misses == 1
+    assert markdown_safe._render_site_markdown.cache_info().misses == 1
 
 
 # --- By Squad: fetched the first time the tab is shown -------------------------------------------

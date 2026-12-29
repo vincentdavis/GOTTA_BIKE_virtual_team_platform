@@ -1,7 +1,6 @@
 """Views for CMS app."""
 
 import logfire
-import markdown
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
@@ -67,28 +66,6 @@ def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
             )
             raise Http404("Page not found")
 
-    # Render markdown content
-    content_html = ""
-    if page.content:
-        content_html = markdown.markdown(
-            page.content,
-            extensions=[
-                "extra",  # Tables, fenced code, footnotes, etc.
-                "codehilite",  # Syntax highlighting
-                "toc",  # Table of contents
-                "nl2br",  # Newlines to <br>
-                "tables",  # Table support
-            ],
-        )
-
-    # Render hero subtitle if present
-    hero_subtitle_html = ""
-    if page.hero_subtitle:
-        hero_subtitle_html = markdown.markdown(
-            page.hero_subtitle,
-            extensions=["nl2br"],
-        )
-
     logfire.info(
         "CMS page viewed",
         slug=slug,
@@ -96,12 +73,7 @@ def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
         user_id=request.user.id if request.user.is_authenticated else None,
     )
 
-    context = {
-        "page": page,
-        "content_html": content_html,
-        "hero_subtitle_html": hero_subtitle_html,
-    }
-    return render(request, "cms/page_detail.html", context)
+    return render(request, "cms/page_detail.html", {"page": page})
 
 
 def _check_cms_admin(user) -> bool:

@@ -94,7 +94,7 @@
           </label>
           {% endif %}
           <label class="label">
-            <span class="label-text-alt">Supports Markdown</span>
+            <span class="label-text-alt">Supports Markdown, not HTML</span>
           </label>
         </div>
 
@@ -164,7 +164,7 @@
           </label>
           {% endif %}
           <label class="label">
-            <span class="label-text-alt">Supports Markdown. Shown at the top of the signup modal form</span>
+            <span class="label-text-alt">Supports Markdown, not HTML. Shown at the top of the signup modal form</span>
           </label>
         </div>
 
@@ -1016,7 +1016,7 @@ document.querySelectorAll('[data-signup-table]').forEach(function(table) {
   render();
 })();
 </script>
-<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+{% include "shared/_markdown_preview_script.html" %}
 <script>
 (function() {
   var fieldMap = {
@@ -1037,7 +1037,7 @@ document.querySelectorAll('[data-signup-table]').forEach(function(table) {
 
       if (mode === 'preview') {
         var textarea = document.getElementById(fieldMap[target]);
-        previewPane.innerHTML = marked.parse(textarea.value || '');
+        showMarkdownPreview(previewPane, textarea.value);
         writePane.classList.add('hidden');
         previewPane.classList.remove('hidden');
       } else {

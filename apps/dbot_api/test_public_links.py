@@ -10,8 +10,10 @@ from pathlib import Path
 import pytest
 from constance.test import override_config
 from django.contrib.auth import get_user_model
-from django.test import override_settings
-from django.urls import resolve
+from django.test import Client, override_settings
+from django.urls import resolve, reverse
+
+from apps.magic_links.models import MagicLink
 
 API_KEY = "test-bot-key"
 GUILD_ID = 42
@@ -55,7 +57,6 @@ def _links(client, host: str) -> dict[str, str]:
     channel = {"discord_ids": [RIDER], "channel_name": "general"}
     application = f"membership_application/{APPLICATION['discord_id']}"
     return {
-        "team links": _call(client, "GET", "team_links", host=host)["magic_link_url"],
         "recent videos": _call(client, "GET", "recent_videos", host=host)["team_feed_url"],
         "in channel": _call(client, "POST", "roster_filter", host=host, body=channel)["url"],
         "new application": _call(client, "POST", "membership_application", host=host, body=APPLICATION)[
@@ -81,6 +82,44 @@ def test_links_are_public_when_the_bot_calls_over_the_private_network(client) ->
 def test_links_keep_the_host_the_bot_called_when_it_is_not_private(client) -> None:
     for name, link in _links(client, "localhost:8000").items():
         assert link.startswith("http://localhost:8000/"), name
+
+
+@pytest.mark.django_db
+def test_no_link_signs_anybody_in(client) -> None:
+    """A link posted in Discord can be forwarded, so it must be safe in anybody's hands."""
+    for name, link in _links(client, "localhost:8000").items():
+        browser = Client()
+        browser.get(link.removeprefix("http://localhost:8000"), follow=True)
+        assert "_auth_user_id" not in browser.session, name
+
+
+@pytest.mark.django_db
+def test_the_bot_cannot_get_a_sign_in_link(client) -> None:
+    """The bot sends the Team Links page's own address, and signing in leads back to it."""
+    with override_config(DBOT_AUTH_KEY=API_KEY, GUILD_ID=GUILD_ID):
+        response = client.get(
+            "/api/dbot/team_links",
+            headers={"X-API-Key": API_KEY, "X-Guild-Id": str(GUILD_ID), "X-Discord-User-Id": RIDER},
+        )
+    assert response.status_code == 404
+    assert not MagicLink.objects.exists()
+
+    page = client.get(reverse("team:links"))
+    assert page.status_code == 302
+    assert page["Location"].endswith("?next=/team/links/")
+
+
+def test_nothing_creates_a_sign_in_link() -> None:
+    """The old ones may run out; no code may make a new one."""
+    root = Path(__file__).parents[2]
+    makers = [
+        path.relative_to(root).as_posix()
+        for folder in ("apps", "gotta_bike_platform")
+        for path in (root / folder).rglob("*.py")
+        if "magic_links" not in path.parts and not path.name.startswith("test") and "MagicLink" in path.read_text()
+    ]
+    # The settings line names the app's config class, nothing more.
+    assert makers == ["gotta_bike_platform/settings.py"]
 
 
 def test_no_endpoint_builds_a_link_from_the_request() -> None:

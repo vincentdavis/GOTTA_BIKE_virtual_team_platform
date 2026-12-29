@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static accounts_tags %}
 
 {% block title %}{{ page.title }} - {{ config.TEAM_NAME }}{% endblock %}
 
@@ -28,9 +28,9 @@
     {% endwith %}
     {% endif %}
 
-    {% if content_html %}
+    {% if page.content %}
     <div class="prose prose-lg max-w-none mb-8">
-        {{ content_html|safe }}
+        {{ page.content|render_page_markdown }}
     </div>
     {% endif %}
 

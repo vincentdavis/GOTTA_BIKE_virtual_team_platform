@@ -58,7 +58,7 @@ The bot is organized into cogs (modules):
 | `/help` | Get philosophical wisdom about Zwift racing |
 | `/my_profile` | View your combined ZwiftPower and Zwift Racing profile |
 | `/teammate_profile` | View a teammate's profile (with autocomplete search) |
-| `/team_links` | Get a magic link to the team links page |
+| `/team_links` | Get a link to the team links page |
 | `/sync_my_roles` | Sync your Discord roles to the team database |
 | `/availability` | Ask your squad to check their availability for the next race (see below) |
 | `/lets_race` | Post a race's start time, course and voice channel in its thread (see below) |

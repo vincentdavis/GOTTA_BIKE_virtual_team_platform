@@ -77,19 +77,6 @@ Search for teammates by name (for Discord autocomplete).
 }
 ```
 
-#### GET /api/dbot/team_links
-
-Generate a magic link to the team links page for the requesting Discord user.
-
-**Response:**
-```json
-{
-  "magic_link_url": "https://domain.com/m/abc123/",
-  "expires_in_seconds": 300,
-  "redirect_to": "/team/links/"
-}
-```
-
 #### GET /api/dbot/zwiftpower_profile/{zwid}
 
 Get ZwiftPower data for a rider.
@@ -429,4 +416,3 @@ If scheduled, also add the matching `SCHEDULER_*_HOURS` Constance setting in `se
 | `/data-connections/` | Google Sheets exports |
 | `/site/config/` | Site configuration (admin) |
 | `/api/dbot/` | Discord bot API |
-| `/m/` | Magic links (legacy) |

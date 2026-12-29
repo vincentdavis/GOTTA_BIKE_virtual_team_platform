@@ -23,6 +23,7 @@ from django_htmx.http import HttpResponseClientRedirect
 
 from apps.accounts.decorators import team_member_required
 from apps.accounts.forms import ProfileForm
+from apps.accounts.markdown_safe import SITE_MARKDOWN_SETTINGS, render_site_markdown, site_markdown_problems
 from apps.accounts.models import BlockedDiscordId, User
 from apps.accounts.services import ZWIFT_LINK_KEY, delete_user_account
 from apps.rider_data.models import RiderProfile, member_gender
@@ -1939,6 +1940,7 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
 
     section = sections[section_key]
     errors = []
+    refused = {}  # text to hand back for correcting, rather than losing what was typed
 
     # Process each setting in the section
     for setting in section["settings"]:
@@ -1979,6 +1981,10 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
         else:
             # Text and password fields
             value = request.POST.get(key, "")
+            if key in SITE_MARKDOWN_SETTINGS and (problems := site_markdown_problems(value)):
+                errors += [f"{key}: {problem}" for problem in problems]
+                refused[key] = value
+                continue
 
         # Record what actually changed before writing it.
         #
@@ -2011,6 +2017,9 @@ def config_section_update(request: HttpRequest, section_key: str) -> HttpRespons
     # Refresh sections to get updated values
     sections = _get_config_sections()
     section = sections[section_key]
+    for setting in section["settings"]:
+        if setting["key"] in refused:
+            setting["current_value"] = refused[setting["key"]]
 
     # Get Discord roles for permission mapping selects
     from apps.team.models import DiscordRole
@@ -2570,7 +2579,11 @@ def config_trigger_task(request: HttpRequest) -> HttpResponse:
 @login_required
 @require_POST
 def markdown_preview(request: HttpRequest) -> HttpResponse:
-    """Render markdown text as HTML for preview.
+    """Render markdown text as HTML for the previews on the event form and the settings pages.
+
+    The preview comes from the server so it shows exactly what the saved text will, and so
+    that text already saved by someone else passes through the same sanitiser before it
+    reaches the editor's browser.
 
     Args:
         request: The HTTP request with 'text' in POST data.
@@ -2579,26 +2592,14 @@ def markdown_preview(request: HttpRequest) -> HttpResponse:
         Rendered HTML content.
 
     Raises:
-        PermissionDenied: If user lacks app_admin permission and is not superuser.
+        PermissionDenied: If the user can edit neither events nor site settings.
 
     """
-    import markdown
-
-    # Check permissions: app_admin OR superuser
-    if not request.user.is_superuser and not request.user.is_app_admin:
+    if not (request.user.is_superuser or request.user.is_app_admin or request.user.is_event_admin):
         raise PermissionDenied("You don't have permission to access this page.")
 
     text = request.POST.get("text", "")
-    if not text:
-        return HttpResponse('<p class="text-base-content/50 italic">No content to preview</p>')
+    if not text.strip():
+        return HttpResponse('<p class="text-base-content/70 italic">No content to preview</p>')
 
-    # Render markdown with same extensions as render_markdown template filter
-    html = markdown.markdown(
-        text,
-        extensions=[
-            "nl2br",  # Convert newlines to <br>
-            "sane_lists",  # Better list handling
-            "tables",  # Support tables
-        ],
-    )
-    return HttpResponse(html)
+    return HttpResponse(render_site_markdown(text))

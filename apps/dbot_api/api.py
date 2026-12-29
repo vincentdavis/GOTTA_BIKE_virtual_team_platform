@@ -19,7 +19,6 @@ from apps.accounts.models import User, YouTubeVideo
 from apps.dbot_api.models import BotStats
 from apps.events.availability_post import Outcome, confirm_availability, post_availability
 from apps.events.lets_race import lets_race_message
-from apps.magic_links.models import MagicLink
 from apps.team.models import DiscordChannel, DiscordRole, MembershipApplication, RosterFilter
 from apps.zwiftpower.models import ZPTeamRiders
 from apps.zwiftpower.tasks import update_team_results, update_team_riders
@@ -395,47 +394,6 @@ def get_zwiftpower_profile(request: HttpRequest, zwid: int) -> dict:
         }
     except ZPTeamRiders.DoesNotExist:
         return api.create_response(request, {"error": "Rider not found"}, status=404)  # ty:ignore[invalid-return-type]
-
-
-@api.get("/team_links")
-def get_team_links_magic_link(request: HttpRequest) -> dict:
-    """Generate a magic link to the team links page for the Discord user.
-
-    Uses the X-Discord-User-Id header to identify the user.
-
-    Args:
-        request: The HTTP request.
-
-    Returns:
-        JSON object with magic link URL or error message.
-
-    """
-    discord_user_id = request.auth["discord_user_id"]  # ty:ignore[unresolved-attribute]
-
-    try:
-        user = User.objects.get(discord_id=discord_user_id)
-
-        # Create a magic link pointing to team links page
-        redirect_url = reverse("team:links")
-        magic_link = MagicLink.create_for_user(user=user, redirect_url=redirect_url)
-
-        # Build absolute URL
-        magic_link_url = _public_url(request, magic_link.get_absolute_url())
-
-        return {
-            "magic_link_url": magic_link_url,
-            "expires_in_seconds": MagicLink.EXPIRY_SECONDS,
-            "redirect_to": redirect_url,
-        }
-    except User.DoesNotExist:
-        return api.create_response(  # ty:ignore[invalid-return-type]
-            request,
-            {
-                "error": "User not found",
-                "message": "No account found for this Discord user. Please create an account first.",
-            },
-            status=404,
-        )
 
 
 @api.get("/recent_videos")
