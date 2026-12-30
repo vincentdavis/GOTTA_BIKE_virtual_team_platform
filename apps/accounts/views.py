@@ -1542,6 +1542,11 @@ def compliance_block_add(request: HttpRequest) -> HttpResponse:
         messages.error(request, "That is your own Discord account.")
         return redirect("config_section_page", section_key="compliance")
 
+    # Every account with the id, not the first: nothing stops two rows sharing one.
+    superuser = User.objects.filter(discord_id=discord_id, is_superuser=True).first()
+    if superuser and (refusal := _refuse_superuser_target(request, superuser, "blocked")):
+        return refusal
+
     _, created = BlockedDiscordId.objects.get_or_create(
         discord_id=discord_id,
         defaults={"note": request.POST.get("note", "").strip(), "blocked_by": request.user},
@@ -1598,6 +1603,38 @@ def compliance_block_remove(request: HttpRequest) -> HttpResponse:
     return redirect("config_section_page", section_key="compliance")
 
 
+def _refuse_superuser_target(request: HttpRequest, target: User, action: str) -> HttpResponse | None:
+    """Keep the Compliance tools off superuser accounts, whoever is using them.
+
+    App admins can use these tools, and a superuser outranks them: deleting or blocking one
+    could leave nobody able to run the site. Another superuser takes the status away in the
+    Django admin first.
+
+    Args:
+        request: The HTTP request.
+        target: The account the tool was pointed at.
+        action: What was asked for, ``"deleted"`` or ``"blocked"``, for the message and the log.
+
+    Returns:
+        Redirect back to the Compliance section, or None when the account is not a superuser.
+
+    """
+    if not target.is_superuser:
+        return None
+    logfire.warning(
+        "Compliance action on a superuser refused",
+        action=action,
+        target_user_id=target.pk,
+        admin_user_id=request.user.pk,
+    )
+    messages.error(
+        request,
+        f"A superuser's account can't be {action} here. "
+        "Another superuser has to remove that status in the Django admin first.",
+    )
+    return redirect("config_section_page", section_key="compliance")
+
+
 @login_required
 @require_GET
 def compliance_delete_confirm(request: HttpRequest) -> HttpResponse:
@@ -1621,6 +1658,8 @@ def compliance_delete_confirm(request: HttpRequest) -> HttpResponse:
         raise PermissionDenied("You don't have permission to access this page.")
 
     target = get_object_or_404(User, pk=request.GET.get("user_id") or 0)
+    if refusal := _refuse_superuser_target(request, target, "deleted"):
+        return refusal
     return render(
         request,
         "accounts/config_compliance_confirm.html",
@@ -1654,6 +1693,8 @@ def compliance_delete_user(request: HttpRequest) -> HttpResponse:
         raise PermissionDenied("You don't have permission to access this page.")
 
     target = get_object_or_404(User, pk=request.POST.get("user_id") or 0)
+    if refusal := _refuse_superuser_target(request, target, "deleted"):
+        return refusal
 
     if request.POST.get("confirmation", "").strip() != target.username:
         logfire.info(
@@ -1808,8 +1849,11 @@ def config_section_page(request: HttpRequest, section_key: str) -> HttpResponse:
                 ),
                 "is_compliance": True,
                 # Everyone with an account, so an erasure request can be honoured for
-                # someone who has already lost their team role.
-                "deletable_users": User.objects.order_by("first_name", "last_name", "username"),
+                # someone who has already lost their team role. Not superusers: see
+                # _refuse_superuser_target.
+                "deletable_users": User.objects.filter(is_superuser=False).order_by(
+                    "first_name", "last_name", "username"
+                ),
                 "blocked_logins": BlockedDiscordId.objects.select_related("blocked_by"),
                 "available_roles": [],
             },

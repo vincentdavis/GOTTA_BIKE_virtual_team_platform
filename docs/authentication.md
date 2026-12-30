@@ -120,7 +120,7 @@ Configure in Django admin at `/admin/constance/config/`:
 | `DISCORD_URL` | Invite link, offered as "Join here" on the login page to users who are not in the server (`http(s)` URLs only) |
 | `SCHEDULER_SYNC_GUILD_MEMBERS_HOURS` | How often the guild sync runs, and so the longest a rider who left keeps access when the bot's leave report does not arrive (default 6) |
 
-Blocked Discord accounts are managed under "Blocked logins" at `/site/config/compliance/`.
+Blocked Discord accounts are managed under "Blocked logins" at `/site/config/compliance/`. A superuser's account cannot be blocked or deleted there, by anyone: another superuser removes the status in the Django admin first.
 
 ## Two-Factor Authentication (MFA)
 

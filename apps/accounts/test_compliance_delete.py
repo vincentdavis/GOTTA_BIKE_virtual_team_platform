@@ -6,9 +6,10 @@ list, which typing a fixed word would never catch.
 """
 
 import pytest
+from django.test import Client
 from django.urls import reverse
 
-from apps.accounts.models import User
+from apps.accounts.models import BlockedDiscordId, User
 
 
 @pytest.fixture
@@ -193,3 +194,76 @@ def test_another_members_records_are_untouched(victim, user_model) -> None:
 
     assert GuildMember.objects.filter(discord_id="456").exists()
     assert MembershipApplication.objects.filter(discord_id="456").exists()
+
+
+# --- superusers ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def owner(user_model):
+    """Build a superuser who also signs in with Discord.
+
+    Returns:
+        The user.
+
+    """
+    return user_model.objects.create_superuser(
+        username="site_owner", email="owner@example.test", password="right-password-for-tests",  # noqa: S106
+        first_name="Site", last_name="Owner", discord_id="987654321",
+    )
+
+
+@pytest.fixture(params=["app admin", "another superuser"])
+def acting_client(request, user_model):
+    """Sign in as each kind of person who can open the Compliance page.
+
+    Returns:
+        The signed-in client.
+
+    """
+    if request.param == "app admin":
+        return request.getfixturevalue("admin_authed_client")
+    client = Client()
+    client.force_login(user_model.objects.create_superuser(username="second_owner", password=None))
+    return client
+
+
+@pytest.mark.django_db
+def test_superusers_are_not_offered_for_deletion(acting_client, owner, victim) -> None:
+    listed = acting_client.get(reverse("config_section_page", args=["compliance"])).context["deletable_users"]
+    assert victim in listed
+    assert owner not in listed
+
+
+@pytest.mark.django_db
+def test_a_superuser_cannot_be_deleted_here(acting_client, owner) -> None:
+    """Posting the id by hand skips the list, so the list is not the gate."""
+    chosen = acting_client.get(reverse("compliance_delete_confirm"), {"user_id": owner.pk}, follow=True)
+    posted = acting_client.post(
+        reverse("compliance_delete_user"), {"user_id": owner.pk, "confirmation": owner.username}, follow=True
+    )
+
+    assert User.objects.filter(pk=owner.pk).exists()
+    for response in (chosen, posted):
+        assert "can&#x27;t be deleted here" in response.content.decode()
+        assert "What is deleted" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_a_superuser_cannot_be_blocked(acting_client, owner) -> None:
+    """A block also wipes the password, so it would shut both ways in."""
+    response = acting_client.post(reverse("compliance_block_add"), {"discord_id": owner.discord_id}, follow=True)
+
+    assert "can&#x27;t be blocked here" in response.content.decode()
+    assert not BlockedDiscordId.objects.exists()
+    owner.refresh_from_db()
+    assert owner.check_password("right-password-for-tests")
+
+
+@pytest.mark.django_db
+def test_removing_the_status_first_allows_it(admin_authed_client, owner) -> None:
+    User.objects.filter(pk=owner.pk).update(is_superuser=False)
+    admin_authed_client.post(
+        reverse("compliance_delete_user"), {"user_id": owner.pk, "confirmation": owner.username}
+    )
+    assert not User.objects.filter(pk=owner.pk).exists()
