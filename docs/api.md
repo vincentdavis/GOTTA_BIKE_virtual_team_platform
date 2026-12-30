@@ -274,10 +274,11 @@ Record a press of "Mine is right" for the requesting user. The body is `{"messag
 
 #### GET /api/dbot/lets_race
 
-Get the message `/lets_race` posts in a race's thread. The requesting user must be a team member.
+Get the message `/lets_race` posts: the race a thread is linked to, or a race-series squad's next stage. The requesting user must be a team member.
 
 **Parameters:**
-- `channel_id` (query) - The thread the command was run in
+- `channel_id` (query) - The channel or thread the command was run in
+- `parent_channel_id` (query, optional) - The thread's channel, only when it was run in a thread
 - `voice_channel_id` (query, optional) - A voice channel to name when the squad has none set on the site
 
 **Response:**
@@ -288,7 +289,7 @@ Get the message `/lets_race` posts in a race's thread. The requesting user must 
 }
 ```
 
-`status` is `ready` (show `message` to everybody) or `refused` (show it only to the person who asked, for example when no race is linked to the thread).
+`status` is `ready` (show `message` to everybody) or `refused` (show it only to the person who asked, for example when no race is linked there).
 
 #### POST /api/dbot/membership_application
 

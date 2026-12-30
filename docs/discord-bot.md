@@ -42,7 +42,7 @@ The bot is organized into cogs (modules):
 |-----|------|-------------|
 | About | `about.py` | Informational commands |
 | Availability | `availability.py` | The next-race availability post and its button |
-| LetsRace | `lets_race.py` | A race's start, course and voice channel, posted in its thread |
+| LetsRace | `lets_race.py` | A race's start, course and voice channel, posted where it is run |
 | Diagnostics | `diagnostics.py` | Debug commands (debug mode only) |
 | MemberSync | `member_sync.py` | Sync Discord members to Django |
 | RoleSync | `role_sync.py` | Sync Discord roles to Django |
@@ -61,7 +61,7 @@ The bot is organized into cogs (modules):
 | `/team_links` | Get a link to the team links page |
 | `/sync_my_roles` | Sync your Discord roles to the team database |
 | `/availability` | Ask your squad to check their availability for the next race (see below) |
-| `/lets_race` | Post a race's start time, course and voice channel in its thread (see below) |
+| `/lets_race` | Post a race's start time, course and voice channel (see below) |
 
 #### `/availability`
 
@@ -80,13 +80,24 @@ The site makes the post, so its Discord bot token (site settings, Discord Guild)
 
 #### `/lets_race`
 
-Run it in a scheduled race's Discord thread, on any kind of squad. Everybody in the thread sees the reply, and nobody is pinged. It shows:
+Everybody where it is run sees the reply, and nobody is pinged. There are two versions, picked by where you run it.
+
+**In a scheduled race's thread**, it shows the race:
 
 - **Start**, in each reader's own time zone.
-- **Course:** the course link on the race. Without one, the link on its availability sheet, or in a race series the page of the stage's route. Discord shows no preview of it.
+- **Course:** the course link on the race, or the one on its availability sheet. Discord shows no preview of it.
 - **Voice channel:** the squad's audio channel. Without one, the voice channel `/audio_channel` finds by name.
 
-A race's thread is the one whose link is on the race, whether the site made it or a captain pasted the link. If several races share a thread, the reply is about the one on now, or the next one. Anywhere else, the person who ran it is told privately that no race is linked there.
+A race's thread is the one whose link is on the race, whether the site made it or a captain pasted the link. If several races share a thread, the reply is about the one on now, or the next one.
+
+**In the channel of a squad in a race series, or any thread there**, it shows the stage the squad is racing now or next. No scheduled race or thread is needed. It has the start and the voice channel, and also:
+
+- The stage's number, name and format.
+- **Course** in words, for the option the squad races (such as "Short: Volcano Circuit · 2 laps · 8.2 km"), with a link to the route's page.
+
+Stages the squad isn't racing are skipped, and so are times on a draft sheet. A series race's own thread always shows that race's stage. If several squads share the channel, your own squad comes first.
+
+Anywhere else, the person who ran it is told privately that there is no race there.
 
 **Who can use it:** any team member.
 
@@ -140,7 +151,7 @@ The bot communicates with Django via the Discord Bot API:
 | `POST /api/dbot/sync_user_roles/{discord_id}` | Sync a user's roles |
 | `POST /api/dbot/availability` | Post a squad's next race in its channel |
 | `POST /api/dbot/availability/confirm` | Record a press of "Mine is right" |
-| `GET /api/dbot/lets_race` | Get the message about a thread's race |
+| `GET /api/dbot/lets_race` | Get the message about a thread's race or a series squad's next stage |
 
 ### Authentication
 

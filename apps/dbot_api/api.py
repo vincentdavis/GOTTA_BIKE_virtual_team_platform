@@ -18,7 +18,7 @@ from ninja.security import APIKeyHeader
 from apps.accounts.models import User, YouTubeVideo
 from apps.dbot_api.models import BotStats
 from apps.events.availability_post import Outcome, confirm_availability, post_availability
-from apps.events.lets_race import lets_race_message
+from apps.events.lets_race import lets_race
 from apps.team.models import DiscordChannel, DiscordRole, MembershipApplication, RosterFilter
 from apps.zwiftpower.models import ZPTeamRiders
 from apps.zwiftpower.tasks import update_team_results, update_team_riders
@@ -309,10 +309,6 @@ class DBotAuth(APIKeyHeader):
 api = NinjaAPI(auth=DBotAuth(), urls_namespace="dbot_api")
 
 NOT_A_TEAM_MEMBER = "You need a team account on the site first: sign in there with Discord, then try again."
-NOT_A_RACE_THREAD = (
-    "No race on the site is linked to this thread. Run `/lets_race` in a race's own thread, "
-    "or paste this thread's link on the race."
-)
 
 
 @api.get("/bot_config")
@@ -1449,14 +1445,17 @@ def confirm_squad_availability(request: HttpRequest, payload: AvailabilityConfir
 
 
 @api.get("/lets_race")
-def get_lets_race_message(request: HttpRequest, channel_id: str, voice_channel_id: str = "") -> dict:
-    """Write the message ``/lets_race`` posts in a race's thread.
+def get_lets_race_message(
+    request: HttpRequest, channel_id: str, parent_channel_id: str = "", voice_channel_id: str = ""
+) -> dict:
+    """Write the message ``/lets_race`` posts where it was run.
 
-    See :func:`apps.events.lets_race.lets_race_message`. The bot posts it as a public reply.
+    See :func:`apps.events.lets_race.lets_race`. The bot posts it as a public reply.
 
     Args:
         request: The HTTP request.
-        channel_id: The thread the command was run in.
+        channel_id: The channel or thread the command was run in.
+        parent_channel_id: The thread's channel, when it was run in a thread.
         voice_channel_id: The voice channel the bot matched by name, used when the squad has
             none set on the site.
 
@@ -1467,14 +1466,18 @@ def get_lets_race_message(request: HttpRequest, channel_id: str, voice_channel_i
     """
     from apps.accounts.services import is_discord_snowflake
 
-    if not is_discord_snowflake(channel_id) or (voice_channel_id and not is_discord_snowflake(voice_channel_id)):
+    optional = [value for value in (parent_channel_id, voice_channel_id) if value]
+    if not all(is_discord_snowflake(value) for value in (channel_id, *optional)):
         return api.create_response(  # ty:ignore[invalid-return-type]
-            request, {"error": "channel_id and voice_channel_id must be Discord channel ids"}, status=400
+            request, {"error": "channel_id, parent_channel_id and voice_channel_id must be Discord ids"}, status=400
         )
-    if _calling_team_member(request) is None:
+    user = _calling_team_member(request)
+    if user is None:
         return {"status": "refused", "message": NOT_A_TEAM_MEMBER}
-    message = lets_race_message(
+    outcome = lets_race(
+        user,
         int(channel_id),
+        parent_channel_id=int(parent_channel_id) if parent_channel_id else None,
         companion_voice_id=int(voice_channel_id) if voice_channel_id else None,
         site_url=_public_site_url(request),
     )
@@ -1482,8 +1485,6 @@ def get_lets_race_message(request: HttpRequest, channel_id: str, voice_channel_i
         "Bot lets_race call handled",
         channel_id=log_id(channel_id),
         discord_user_id=request.auth["discord_user_id"],  # ty:ignore[unresolved-attribute]
-        found=message is not None,
+        status=outcome.status,
     )
-    if message is None:
-        return {"status": "refused", "message": NOT_A_RACE_THREAD}
-    return {"status": "ready", "message": message}
+    return {"status": outcome.status, "message": outcome.message}
