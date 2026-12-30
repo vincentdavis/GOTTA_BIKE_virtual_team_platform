@@ -15,6 +15,7 @@ from pathlib import Path
 import dj_database_url
 import logfire
 
+from gotta_bike_platform.admin_path import clean_admin_path
 from gotta_bike_platform.config import settings as config
 
 # Configure Logfire for observability
@@ -48,6 +49,10 @@ SECRET_KEY = config.secret_key
 DEBUG = config.debug
 
 ALLOWED_HOSTS = config.allowed_hosts
+
+# Where the Django admin is served from. A value that cannot be used stops the start, so the deploy
+# fails and the previous one keeps serving, rather than the admin quietly staying at /admin/.
+ADMIN_PATH = clean_admin_path(config.admin_path)
 
 # Requests arriving over Railway's private network carry the service's internal hostname in
 # Host, not the public domain, so Django rejects them with DisallowedHost (a 400 that looks

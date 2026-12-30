@@ -61,7 +61,7 @@ urlpatterns = [
     path("robots.txt", robots_txt, name="robots_txt"),
     path("healthz", healthz, name="healthz"),
     path("status/", include("apps.site_status.urls")),
-    path("admin/", admin.site.urls),
+    path(f"{settings.ADMIN_PATH}/", admin.site.urls),
     path("api/analytics/", analytics_api.urls),
     path("api/dbot/", dbot_api.urls),
     path("api/user/", user_api.urls),

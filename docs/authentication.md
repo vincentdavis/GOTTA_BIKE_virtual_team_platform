@@ -73,7 +73,7 @@ Discord confirms membership only when a rider signs in, but a session outlives t
 
 This is deliberate, by owner decision:
 
-- **`/admin/` login**: Django's own login view and `ModelBackend`, not allauth, so none of the Discord checks apply. It is meant for staff, who are also exempt from the sign-out above.
+- **`/admin/` login**: Django's own login view and `ModelBackend`, not allauth, so none of the Discord checks apply. It is meant for staff, who are also exempt from the sign-out above. The `ADMIN_PATH` environment variable moves the whole admin, login included, to another path. Every refused login is logged as `Admin login failed from <IP address>`, never the username or password typed.
 
 ## Closed allauth Routes
 

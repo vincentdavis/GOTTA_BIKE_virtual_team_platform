@@ -32,6 +32,10 @@ class Settings(BaseSettings):
         alias="INTERNAL_IPS",
         description="Comma-separated internal IPs for debug toolbar",
     )
+    admin_path: str = Field(
+        default="",
+        description="Long random path to serve the Django admin from (blank = /admin/)",
+    )
     hsts_seconds: int = Field(
         default=31536000,
         alias="SECURE_HSTS_SECONDS",

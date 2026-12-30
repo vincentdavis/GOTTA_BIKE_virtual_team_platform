@@ -57,6 +57,7 @@
 | Variable | Description |
 |----------|-------------|
 | `DEBUG` | Enable debug mode (default: False) |
+| `ADMIN_PATH` | Path to serve the Django admin from instead of `/admin/`, as 16 or more letters, numbers, hyphens or underscores (generate one with `openssl rand -hex 16`). `/admin/` is then a 404. A value that cannot be used stops the app from starting |
 | `DATABASE_URL` | Database connection string |
 | `DISCORD_CLIENT_ID` | Discord OAuth client ID |
 | `DISCORD_CLIENT_SECRET` | Discord OAuth client secret |

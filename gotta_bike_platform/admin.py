@@ -6,7 +6,10 @@ from django_tasks_db.admin import DBTaskResultAdmin as DefaultDBTaskResultAdmin
 from django_tasks_db.models import DBTaskResult
 
 from apps.accounts.secret_settings import SecretKeepingConstanceForm
+from gotta_bike_platform.admin_login import LoggedAdminAuthenticationForm
 from gotta_bike_platform.models import SiteSettings
+
+admin.site.login_form = LoggedAdminAuthenticationForm
 
 admin.site.unregister(DBTaskResult)
 admin.site.unregister([Config])

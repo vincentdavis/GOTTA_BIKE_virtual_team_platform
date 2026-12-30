@@ -104,7 +104,7 @@ def test_a_saved_secret_is_not_in_the_form_that_comes_back(superuser_client) -> 
 
 @pytest.mark.usefixtures("saved_secrets")
 def test_the_django_admin_does_not_show_them_either(superuser_client) -> None:
-    page = superuser_client.get("/admin/constance/config/").content.decode()
+    page = superuser_client.get(reverse("admin:constance_config_changelist")).content.decode()
     assert 'name="DBOT_AUTH_KEY"' in page
     assert SAVED not in page
 
@@ -191,7 +191,7 @@ def test_a_superuser_can_change_where_a_secret_is_sent(superuser_client) -> None
 
 @pytest.mark.usefixtures("saved_secrets")
 def test_the_django_admin_keeps_a_blank_secret_and_saves_a_typed_one(superuser_client) -> None:
-    url = "/admin/constance/config/"
+    url = reverse("admin:constance_config_changelist")
     form = superuser_client.get(url).context["form"]
     data = {name: form.get_initial_for_field(field, name) for name, field in form.fields.items()}
     data = {name: value for name, value in data.items() if value is not None and value is not False}
