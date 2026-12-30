@@ -1,0 +1,8 @@
+{# Who can read the channel (signup_message_channel_view). Nothing when it is private. Context: channel, unknown, is_public. #}
+{% if is_public %}
+<div class="alert alert-warning items-start">
+  <span><strong>Everyone on the Discord server can read {{ channel }}.</strong> Tick only what every member may see, or choose a captains-only channel.</span>
+</div>
+{% elif unknown %}
+<p class="text-sm text-base-content/80">Discord didn't answer, so we couldn't check who can read {{ channel }}.</p>
+{% endif %}

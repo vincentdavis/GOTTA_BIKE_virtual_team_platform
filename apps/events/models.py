@@ -253,6 +253,12 @@ class Event(models.Model):
         default=0,
         help_text="Discord channel ID for rider signup notifications (0 = disabled)",
     )
+    signup_message_fields = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text="Fields the signup notification carries, as signup_message's keys (null = the usual ones)",
+    )
     head_captain_role_id = models.BigIntegerField(
         default=0,
         help_text="Discord role ID for the head captain of this event (0 = none)",

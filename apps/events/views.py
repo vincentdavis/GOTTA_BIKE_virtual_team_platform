@@ -55,6 +55,7 @@ from apps.events import (
     rider_stats,
     series,
     signup_export,
+    signup_message,
     signup_status,
     squad_access,
     squad_roles,
@@ -1767,6 +1768,7 @@ def event_detail_view(request: HttpRequest, pk: int) -> HttpResponse:
             "can_manage_roles": _can_manage_event_roles(request.user, event),
             "can_view_squad_manage": _can_view_squad_manage(request.user, event),
             "can_add_members": _can_add_members(request.user, event),
+            "can_manage_signup_message": _can_manage_signup_message(request.user, event),
             "can_view_v_report": _can_view_v_report(request.user, event),
             "can_set_status": can_set_status,
             "status_counts": status_counts,
@@ -2186,6 +2188,30 @@ def _public_channel_ids(channels: list[dict] | None, roles: list[dict] | None) -
     return public
 
 
+def _cached_public_channel_ids() -> set[str] | None:
+    """Ask Discord which channels the whole server can see, at most once a minute.
+
+    Without the cache a page that asks makes two blocking Discord calls on every render, each
+    with a 10s timeout -- a slow Discord would turn Manage Squads, which captains reload
+    constantly, into a twenty-second page. A failed read is never cached, so the next render
+    retries rather than holding on to an outage.
+
+    Returns:
+        See :func:`_public_channel_ids`.
+
+    """
+    cache_key = f"{_PUBLIC_CHANNELS_CACHE_KEY}:{config.GUILD_ID}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+    from apps.accounts.discord_service import get_guild_channels, get_guild_roles
+
+    public_channel_ids = _public_channel_ids(get_guild_channels(), get_guild_roles())
+    if public_channel_ids is not None:
+        cache.set(cache_key, public_channel_ids, _PUBLIC_CHANNELS_TTL)
+    return public_channel_ids
+
+
 def _squad_channel_warnings(squad: Squad, public_channel_ids: set[str] | None) -> list[str]:
     """Flag a squad whose Discord channel the whole server can read.
 
@@ -2299,23 +2325,9 @@ def squad_manage_view(request: HttpRequest, event_pk: int) -> HttpResponse:
     # Which channels the whole server can read. One guild-wide fetch rather than one call
     # per squad; None means Discord could not be reached, which is deliberately different
     # from "none are public" so an outage does not quietly clear every warning.
-    #
-    # Cached for a minute. Without it this page makes two blocking Discord calls on every
-    # render, each with a 10s timeout, on a page captains reload constantly -- a slow
-    # Discord would turn into a twenty-second page. A failed read is never cached, so the
-    # next render retries rather than holding on to an outage.
     public_channel_ids: set[str] | None = set()
     if any(s.discord_channel_id for s in squads):
-        cache_key = f"{_PUBLIC_CHANNELS_CACHE_KEY}:{config.GUILD_ID}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            public_channel_ids = cached
-        else:
-            from apps.accounts.discord_service import get_guild_channels, get_guild_roles
-
-            public_channel_ids = _public_channel_ids(get_guild_channels(), get_guild_roles())
-            if public_channel_ids is not None:
-                cache.set(cache_key, public_channel_ids, _PUBLIC_CHANNELS_TTL)
+        public_channel_ids = _cached_public_channel_ids()
 
     # Build ID→name lookups for Discord channels and roles
     channel_ids = set()
@@ -3540,6 +3552,7 @@ def event_signup_edit_view(request: HttpRequest, pk: int) -> HttpResponse:
         return redirect("events:event_detail", pk=pk)
 
     previous_timezone = list(signup.signup_timezone or [])
+    previous_answers = signup_message.answers_of(signup)
     signup.signup_timezone = signup_timezone
     signup.signup_squad_gender = signup_squad_gender
     signup.notes = request.POST.get("notes", "").strip()
@@ -3560,6 +3573,10 @@ def event_signup_edit_view(request: HttpRequest, pk: int) -> HttpResponse:
     _apply_timezone_roles(
         request.user, event, before=previous_timezone, after=signup_timezone, admin_user_id=request.user.id
     )
+
+    from apps.events.tasks import enqueue_signup_update
+
+    enqueue_signup_update(signup, previous_answers, request=request)
 
     messages.success(request, "Your signup has been updated.")
     return redirect("events:event_detail", pk=pk)
@@ -3610,6 +3627,25 @@ def _can_manage_signup_questions(user) -> bool:
 
     """
     return bool(user.is_event_admin or user.is_superuser)
+
+
+def _can_manage_signup_message(user: User, event: Event) -> bool:
+    """Check whether a user may choose what the event's signup message carries.
+
+    Event admins and superusers, and the event's head captain (Vincent's call): the message is
+    for the people building the squads. The channel it goes to stays on Edit Event.
+
+    Args:
+        user: The requesting user.
+        event: The event.
+
+    Returns:
+        True if the user may change the message.
+
+    """
+    if user.is_event_admin or user.is_superuser:
+        return True
+    return bool(event.head_captain_role_id and user.has_discord_role(event.head_captain_role_id))
 
 
 @login_required
@@ -5489,42 +5525,45 @@ def _post_grid_published_notification(
     return _channel_post_problem(result)
 
 
-#: What would fix a squad channel the bot may not post in; said for every refusal.
-_CHANNEL_ACCESS_FIX = (
-    "Ask a Discord admin to give the bot View Channel and Send Messages in that channel, "
-    "or pick another channel on the Edit Squad page."
-)
+def _channel_post_problem(
+    result: ChannelPostResult, *, channel: str = "this squad's Discord channel", page: str = "the Edit Squad page"
+) -> str:
+    """Say why a post to a Discord channel failed, and what would fix it.
 
-
-def _channel_post_problem(result: ChannelPostResult) -> str:
-    """Say why a post to a squad's Discord channel failed, and what would fix it.
-
-    Written for the captain who pressed the button. Discord's own error code is what tells
+    Written for whoever pressed the button. Discord's own error code is what tells
     "the bot cannot see the channel" (50001) from "it can see it but may not post" (50013):
-    a 403 carries either. Anything not worth a captain's time points at Logfire.
+    a 403 carries either. Anything not worth their time points at Logfire.
 
     Args:
         result: The failed post.
+        channel: What to call the channel, mid-sentence.
+        page: Where another channel can be picked, mid-sentence.
 
     Returns:
         One or two sentences, ending with a full stop.
 
     """
     code, status = result.discord_code, result.status_code
+    # What would fix a channel the bot may not post in; said for every refusal.
+    access_fix = (
+        "Ask a Discord admin to give the bot View Channel and Send Messages in that channel, "
+        f"or pick another channel on {page}."
+    )
     if result.skipped == "no_token":
         return "The Discord bot isn't set up on this site, so nothing can be posted. An app admin must add its token."
     if code == DISCORD_MISSING_ACCESS:
-        return f"The bot can't see this squad's Discord channel. {_CHANNEL_ACCESS_FIX}"
+        return f"The bot can't see {channel}. {access_fix}"
     if code == DISCORD_MISSING_PERMISSIONS:
-        return f"The bot can see this squad's Discord channel but isn't allowed to post in it. {_CHANNEL_ACCESS_FIX}"
+        return f"The bot can see {channel} but isn't allowed to post in it. {access_fix}"
     if status == HTTPStatus.FORBIDDEN:
-        return f"Discord won't let the bot post in this squad's channel. {_CHANNEL_ACCESS_FIX}"
+        # "Discord" is already said once.
+        return f"Discord won't let the bot post in {channel.replace(' Discord ', ' ')}. {access_fix}"
     if code == DISCORD_UNKNOWN_CHANNEL or status == HTTPStatus.NOT_FOUND:
-        return "This squad's Discord channel no longer exists. Pick another one on the Edit Squad page."
+        return f"{channel[:1].upper()}{channel[1:]} no longer exists. Pick another one on {page}."
     if code == DISCORD_NON_TEXT_CHANNEL:
         return (
-            "This squad's Discord channel doesn't take messages: it may be a forum, category or voice "
-            "channel. Pick a text channel on the Edit Squad page."
+            f"{channel[:1].upper()}{channel[1:]} doesn't take messages: it may be a forum, category or voice "
+            f"channel. Pick a text channel on {page}."
         )
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         return "Discord is limiting how fast the bot can post. Try again in a minute."
@@ -9506,7 +9545,8 @@ def add_members_view(request: HttpRequest, event_pk: int) -> HttpResponse:
             continue
         signup = EventSignup.objects.create(event=event, user=user)
         added_count += 1
-        enqueue_signup_notification(signup, request=request)
+        # The rider is told; the channel isn't (Vincent's call): nobody asked them the questions.
+        enqueue_signup_notification(signup, request=request, post_to_channel=False)
 
         if event.event_role:
             result = _assign_discord_role(

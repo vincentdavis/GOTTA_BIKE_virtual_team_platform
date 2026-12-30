@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+
+{% block title %}Signup Message - {{ event.title }}{% endblock %}
+
+{% block content %}
+{% comment %}
+  Choose what an event's signup notification carries (signup_message_views.signup_message_view).
+  The preview redraws as boxes are ticked; nothing is kept until Save. The channel is chosen on
+  Edit Event, which head captains can't open, so they are told who to ask.
+{% endcomment %}
+<div class="max-w-5xl mx-auto">
+  <div class="mb-4">
+    <a href="{% if can_edit_event %}{% url 'events:event_edit' event.pk %}{% else %}{% url 'events:event_detail' event.pk %}{% endif %}" class="btn btn-ghost btn-sm">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 19-7-7 7-7"></path></svg>
+      Back to {% if can_edit_event %}Edit Event{% else %}the event{% endif %}
+    </a>
+  </div>
+
+  <div class="card bg-base-200 shadow-xl">
+    <div class="card-body">
+      <h1 class="card-title text-2xl">Signup Message</h1>
+      <p class="text-sm text-base-content/80">{{ event.title }}</p>
+      {% if channel %}
+      <p class="text-sm mt-1 max-w-prose">
+        Posted in <strong>{{ channel }}</strong> when a rider signs up, and again, headed &ldquo;Updated&rdquo;, when they change an answer it shows.
+        Riders added by a captain aren't posted.
+        {% if can_edit_event %}<a href="{% url 'events:event_edit' event.pk %}#id_signup_notification_channel_id" class="link link-primary">Change the channel</a>{% endif %}
+      </p>
+      <div id="signup-message-channel" class="mt-2" hx-get="{% url 'events:signup_message_channel' event.pk %}" hx-trigger="load"></div>
+      {% else %}
+      <div class="alert alert-info mt-2 items-start">
+        <span><strong>No messages are being sent.</strong> This event has no signup notification channel.
+          {% if can_edit_event %}<a href="{% url 'events:event_edit' event.pk %}#id_signup_notification_channel_id" class="link">Choose one on Edit Event</a>.{% else %}Ask an event admin to choose one.{% endif %}
+          You can still set up the message here.</span>
+      </div>
+      {% endif %}
+
+      <form id="signup-message-form" method="post" action="{% url 'events:signup_message' event.pk %}"
+            hx-post="{% url 'events:signup_message' event.pk %}" hx-trigger="change delay:150ms"
+            hx-target="#signup-message-preview" hx-sync="this:replace"
+            class="grid gap-6 mt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:items-start">
+        {% csrf_token %}
+
+        <div class="space-y-2">
+          <h2 class="font-semibold">What to include</h2>
+          <p class="text-sm text-base-content/80">The rider's name is always there and links to their profile. A field the rider has nothing for is left out.</p>
+          {% for group in groups %}
+          <details class="group rounded-box border border-base-300 bg-base-100" data-field-group{% if group.open %} open{% endif %}>
+            <summary class="flex items-center gap-2 cursor-pointer px-3 py-2 min-h-11 list-none [&::-webkit-details-marker]:hidden">
+              <svg width="12" height="12" class="shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"></path></svg>
+              <span class="font-semibold text-sm">{{ group.title }}</span>
+              <span class="text-xs text-base-content/80 ml-auto shrink-0" data-field-count>{{ group.on }} of {{ group.fields|length }}</span>
+            </summary>
+            <div role="group" aria-label="{{ group.title }}" class="px-3 pb-3">
+              {% if group.is_questions %}
+              <label class="flex items-start gap-2 py-1.5 cursor-pointer text-sm">
+                <input type="checkbox" class="checkbox checkbox-sm shrink-0" name="fields" value="all_questions" data-all-questions{% if all_questions %} checked{% endif %}>
+                <span>All questions, including any added later</span>
+              </label>
+              {% endif %}
+              <div class="grid grid-cols-1{% if not group.is_questions %} sm:grid-cols-2{% endif %} gap-x-4">
+                {% for field in group.fields %}
+                <label class="flex items-start gap-2 py-1.5 cursor-pointer text-sm min-w-0">
+                  <input type="checkbox" class="checkbox checkbox-sm shrink-0" name="fields" value="{{ field.key }}" data-field{% if group.is_questions %} data-question{% endif %}{% if field.ticked %} checked{% endif %}>
+                  <span class="min-w-0 wrap-anywhere">{{ field.label }}{% if field.key == "notes" %}<span class="block text-xs text-base-content/80">On this site only event admins, head captains and coordinators see these.</span>{% endif %}</span>
+                </label>
+                {% endfor %}
+              </div>
+            </div>
+          </details>
+          {% endfor %}
+        </div>
+
+        <div class="lg:sticky lg:top-24">
+          <h2 class="font-semibold">Preview</h2>
+          <p class="text-sm text-base-content/80 mb-2">A made-up rider, so every field you tick has something in it. The links open your own profile.</p>
+          <div id="signup-message-preview">{% include "events/_signup_message_preview.html" %}</div>
+          <p class="text-sm text-error mt-2" data-preview-failed hidden>The preview couldn't be updated. Your ticks are still here.</p>
+
+          <div class="flex flex-wrap items-center gap-2 mt-4">
+            <button type="submit" name="action" value="save" class="btn btn-primary btn-sm">Save</button>
+            {% if channel %}
+            <button type="submit" name="action" value="test" class="btn btn-outline btn-sm"
+                    hx-post="{% url 'events:signup_message' event.pk %}" hx-trigger="click" hx-target="#signup-message-test"
+                    hx-sync="this:drop" hx-disabled-elt="this">Send a test</button>
+            {% endif %}
+            <span class="text-sm" role="status" data-unsaved>{% if unsaved %}Not saved yet{% endif %}</span>
+          </div>
+          <p id="signup-message-test" class="text-sm mt-2" role="status"></p>
+        </div>
+      </form>
+
+      {% if sources or customised %}
+      <div class="rounded-box bg-base-300 p-3 mt-6 flex flex-wrap items-end gap-x-6 gap-y-3">
+        {% if sources %}
+        <form method="post" action="{% url 'events:signup_message' event.pk %}" class="flex flex-wrap items-end gap-2 min-w-0">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="copy">
+          <div class="min-w-0">
+            <label for="signup-message-copy" class="text-sm font-medium">Copy the message from another event</label>
+            <select id="signup-message-copy" name="source" class="select select-sm w-auto block mt-1 max-w-full">
+              {% for source in sources %}<option value="{{ source.pk }}">{{ source.title }}</option>{% endfor %}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-sm btn-outline">Copy</button>
+        </form>
+        {% endif %}
+        {% if customised %}
+        <form method="post" action="{% url 'events:signup_message' event.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="reset">
+          <button type="submit" class="btn btn-sm btn-ghost">Go back to the usual fields</button>
+        </form>
+        {% endif %}
+        <p class="text-xs text-base-content/80 basis-full">{% if sources and customised %}Either one replaces{% elif sources %}Copying replaces{% else %}This replaces{% endif %} what is chosen above, straight away.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    var form = document.getElementById('signup-message-form');
+    var all = form.querySelector('[data-all-questions]');
+    var questions = form.querySelectorAll('[data-question]');
+    var failed = form.querySelector('[data-preview-failed]');
+
+    // "All questions" covers the single ones, so they show ticked and can't be changed under it.
+    function refresh() {
+      if (all) questions.forEach(function (box) {
+        box.disabled = all.checked;
+        if (all.checked) box.checked = true;
+      });
+      form.querySelectorAll('[data-field-group]').forEach(function (group) {
+        var boxes = Array.prototype.slice.call(group.querySelectorAll('[data-field]'));
+        var on = boxes.filter(function (box) { return box.checked; }).length;
+        group.querySelector('[data-field-count]').textContent = on + ' of ' + boxes.length;
+      });
+    }
+    form.addEventListener('change', function () {
+      refresh();
+      form.querySelector('[data-unsaved]').textContent = 'Not saved yet';
+    });
+    function previewFailed(event) {
+      if (event.target === form) failed.hidden = false;
+      else if (event.target.value === 'test') document.getElementById('signup-message-test').textContent = "The test couldn't be sent. Try again.";
+    }
+    form.addEventListener('htmx:responseError', previewFailed);
+    form.addEventListener('htmx:sendError', previewFailed);
+    form.addEventListener('htmx:afterSwap', function (event) {
+      if (event.target.id === 'signup-message-preview') failed.hidden = true;
+    });
+    refresh();
+  })();
+</script>
+{% endblock %}

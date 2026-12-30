@@ -10,6 +10,7 @@
     <a href="{% url 'events:squad_manage' event.pk %}" class="btn btn-primary btn-sm">Manage Squads</a>
     <a href="{% url 'events:signup_questions' event.pk %}" class="btn btn-outline btn-sm">Signup Questions</a>
     <a href="{% url 'events:signup_statuses' event.pk %}" class="btn btn-outline btn-sm">Signup Statuses</a>
+    <a href="{% url 'events:signup_message' event.pk %}" class="btn btn-outline btn-sm">Signup Message</a>
   </div>
   {% endif %}
 
@@ -517,7 +518,7 @@
           </label>
           {% endif %}
           <label class="label">
-            <span class="label-text-alt">Optional. When set, a message is posted here each time a rider signs up.</span>
+            <span class="label-text-alt">Optional. When set, a message is posted here each time a rider signs up or changes their answers.{% if event %} <a href="{% url 'events:signup_message' event.pk %}" class="link link-primary">Choose what it includes</a>{% endif %}</span>
           </label>
         </div>
 

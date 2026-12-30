@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from apps.events.models import Event, EventSignup
-from apps.events.tasks import _format_signup_message, post_signup_notification
+from apps.events.tasks import post_signup_notification
 
 
 @pytest.fixture
@@ -38,53 +38,6 @@ def event_with_channel(db) -> Event:
 
 def _make_signup(event: Event, user, **kwargs) -> EventSignup:
     return EventSignup.objects.create(event=event, user=user, **kwargs)
-
-
-@pytest.mark.django_db
-def test_format_message_includes_rider_name_and_event_title(event_with_channel, user) -> None:
-    user.first_name = "Aria"
-    user.last_name = "Tester"
-    user.save(update_fields=["first_name", "last_name"])
-    signup = _make_signup(event_with_channel, user)
-    msg = _format_signup_message(signup, profile_url="https://example.test/u/1/")
-    assert "Friday Crit" in msg
-    assert "Aria Tester" in msg
-    assert "https://example.test/u/1/" in msg
-
-
-@pytest.mark.django_db
-def test_format_message_includes_zp_category(event_with_channel, user, zp_team_rider_factory) -> None:
-    user.zwid = 444001
-    user.save(update_fields=["zwid"])
-    zp_team_rider_factory(zwid=user.zwid, div=20)  # Cat B
-    signup = _make_signup(event_with_channel, user)
-    msg = _format_signup_message(signup, profile_url=None)
-    assert "ZP: **B**" in msg
-
-
-@pytest.mark.django_db
-def test_format_message_omits_timezone_when_not_required(event_with_channel, user) -> None:
-    signup = _make_signup(event_with_channel, user, signup_timezone=["US/Eastern"])
-    msg = _format_signup_message(signup, profile_url=None)
-    assert "Timezone:" not in msg
-
-
-@pytest.mark.django_db
-def test_format_message_includes_timezone_when_required(event_with_channel, user) -> None:
-    event_with_channel.timezone_required = True
-    event_with_channel.save(update_fields=["timezone_required"])
-    signup = _make_signup(event_with_channel, user, signup_timezone=["US/Eastern", "Europe/London"])
-    msg = _format_signup_message(signup, profile_url=None)
-    assert "Timezone: US/Eastern, Europe/London" in msg
-
-
-@pytest.mark.django_db
-def test_format_message_includes_squad_gender_when_required(event_with_channel, user) -> None:
-    event_with_channel.squad_gender_required = True
-    event_with_channel.save(update_fields=["squad_gender_required"])
-    signup = _make_signup(event_with_channel, user, signup_squad_gender=["Male", "COED"])
-    msg = _format_signup_message(signup, profile_url=None)
-    assert "Squad Gender: Male, COED" in msg
 
 
 @pytest.mark.django_db

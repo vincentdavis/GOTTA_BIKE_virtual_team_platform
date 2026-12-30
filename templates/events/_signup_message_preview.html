@@ -1,0 +1,18 @@
+{% comment %}
+  The example message on the Signup Message page, as Discord will show it. Context:
+  message (signup_message.SignupMessage), reveals_weight.
+{% endcomment %}
+<div class="rounded-box border border-base-300 bg-base-100 p-3 text-sm wrap-anywhere">
+  <p><span aria-hidden="true">{{ message.emoji }}</span> <strong>{{ message.heading }}</strong></p>
+  <p>Rider: <a href="{{ message.profile_url }}" class="link link-primary">{{ message.rider }}</a>{% if message.profile_link %} &middot; <a href="{{ message.profile_url }}" class="link link-primary">View profile</a>{% endif %}</p>
+  {% for line in message.lines %}
+  <p><strong>{{ line.heading }}</strong> {{ line.value }}</p>
+  {% endfor %}
+  {% if message.closing %}<p>{{ message.closing }}</p>{% endif %}
+</div>
+{% if message.left_out %}
+<p class="text-sm mt-2"><strong>Too long for one Discord message.</strong> The last {{ message.left_out }} line{{ message.left_out|pluralize }} won't be sent. Untick some fields.</p>
+{% endif %}
+{% if reveals_weight %}
+<p class="text-sm mt-2"><strong>This gives away riders' weight.</strong> Anyone can work it out from watts and W/kg together. Untick one of the two if people in the channel shouldn't know it.</p>
+{% endif %}

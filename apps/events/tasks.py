@@ -5,71 +5,39 @@ from __future__ import annotations
 import logfire
 from django.tasks import task  # ty:ignore[unresolved-import]
 from django.template.defaultfilters import date as date_filter
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.discord_service import send_discord_channel_message, send_discord_dm
 from apps.events import ds_service
 from apps.events.availability_post import refresh_post
 from apps.events.models import EventSignup, SlotDS
-from apps.rider_data.models import member_gender
-from apps.team.services import ZP_DIV_TO_CATEGORY
-from apps.zwiftpower.models import ZPTeamRiders
-from apps.zwiftracing.models import ZRRider
+from apps.events.signup_message import answers_of, build_message, changed_keys
+from apps.events.signup_questions import active_questions
 from gotta_bike_platform.log_utils import log_id
 
 
-def _format_signup_message(signup: EventSignup, profile_url: str | None) -> str:
-    """Build the Discord channel message for a new event signup.
+def _signup_message(signup: EventSignup, profile_url: str | None, changed: list[str] | None) -> str:
+    """Write the Discord channel message about a signup, with the fields its event chose.
 
     Args:
-        signup: The freshly created EventSignup.
+        signup: The signup.
         profile_url: Absolute URL to the rider's public profile in the app.
+        changed: The fields the rider just changed; None when they are signing up.
 
     Returns:
         Multi-line Markdown string ready for Discord.
 
     """
-    user = signup.user
+    from apps.events.views import _enrich_signups
+
     event = signup.event
-    display_name = user.get_full_name() or user.discord_nickname or user.discord_username or user.username
-
-    lines: list[str] = [f"📝 **New signup — {event.title}**"]
-
-    # Rider line; link the display name to their app profile when we have a URL.
-    if profile_url:
-        lines.append(f"Rider: [{display_name}]({profile_url})")
-    else:
-        lines.append(f"Rider: {display_name}")
-
-    # ZP category — read the user's div/divw via their zwid
-    zp_cat = ""
-    if user.zwid:
-        zp = ZPTeamRiders.objects.filter(zwid=user.zwid).first()
-        if zp:
-            zp_cat = ZP_DIV_TO_CATEGORY.get(zp.divw if member_gender(user) == "female" else zp.div, "")
-    if zp_cat:
-        lines.append(f"ZP: **{zp_cat}**")
-
-    # ZR category + rating
-    if user.zwid:
-        zr = ZRRider.objects.filter(zwid=user.zwid).first()
-        if zr:
-            cat = (getattr(zr, "race_current_category", "") or "").strip()
-            rating = getattr(zr, "race_current_rating", None)
-            if cat or rating is not None:
-                rating_part = f" ({rating})" if rating is not None else ""
-                lines.append(f"ZR: **{cat or '?'}**{rating_part}")
-
-    # Conditional fields, only when the event captures them
-    if event.timezone_required and signup.signup_timezone:
-        lines.append("Timezone: " + ", ".join(signup.signup_timezone))
-    if event.squad_gender_required and signup.signup_squad_gender:
-        lines.append("Squad Gender: " + ", ".join(signup.signup_squad_gender))
-
-    return "\n".join(lines)
+    entry = _enrich_signups([signup], event)[0]
+    message = build_message(event, active_questions(event), entry, profile_url=profile_url or "", changed=changed)
+    return message.discord()
 
 
-def post_signup_notification(signup_id: int, profile_url: str | None = None) -> dict:
+def post_signup_notification(signup_id: int, profile_url: str | None = None, changed: list[str] | None = None) -> dict:
     """Post the signup notification synchronously.
 
     No-op if the event has no ``signup_notification_channel_id`` configured.
@@ -78,6 +46,7 @@ def post_signup_notification(signup_id: int, profile_url: str | None = None) -> 
     Args:
         signup_id: PK of the freshly created EventSignup.
         profile_url: Absolute URL to the rider's public profile in this app.
+        changed: The fields the rider just changed, for an "Updated" post; None for a new signup.
 
     Returns:
         Dict describing the outcome (status: posted / skipped / error).
@@ -95,8 +64,10 @@ def post_signup_notification(signup_id: int, profile_url: str | None = None) -> 
             logfire.debug("Event has no signup notification channel; skipping")
             return {"status": "skipped", "reason": "channel_not_configured"}
 
-        message = _format_signup_message(signup, profile_url)
-        ok = send_discord_channel_message(channel_id, message)
+        # Riders type some of this, so nothing in it may ping anyone.
+        ok = send_discord_channel_message(
+            channel_id, _signup_message(signup, profile_url, changed), allowed_user_ids=[]
+        )
         if not ok:
             logfire.warning(
                 "Signup notification not sent",
@@ -111,23 +82,25 @@ def post_signup_notification(signup_id: int, profile_url: str | None = None) -> 
             signup_id=signup_id,
             event_id=signup.event_id,
             channel_id=log_id(channel_id),
+            updated=changed is not None,
         )
         return {"status": "posted", "channel_id": str(channel_id)}
 
 
 @task
-def notify_signup_to_channel(signup_id: int, profile_url: str | None = None) -> dict:
+def notify_signup_to_channel(signup_id: int, profile_url: str | None = None, changed: list[str] | None = None) -> dict:
     """Background-task wrapper around ``post_signup_notification``.
 
     Args:
-        signup_id: PK of the freshly created EventSignup.
+        signup_id: PK of the EventSignup.
         profile_url: Absolute URL to the rider's public profile in this app.
+        changed: The fields the rider just changed; None for a new signup.
 
     Returns:
         See :func:`post_signup_notification`.
 
     """
-    return post_signup_notification(signup_id=signup_id, profile_url=profile_url)
+    return post_signup_notification(signup_id=signup_id, profile_url=profile_url, changed=changed)
 
 
 def _format_signup_dm(signup: EventSignup, my_events_url: str | None) -> str:
@@ -215,7 +188,26 @@ def dm_signup_confirmation(signup_id: int, my_events_url: str | None = None) -> 
 
 
 # Convenience for code that wants to enqueue with the right URL builder.
-def enqueue_signup_notification(signup: EventSignup, *, request=None) -> None:
+def _profile_url(signup: EventSignup, request) -> str | None:
+    """Build the absolute URL of a rider's profile.
+
+    Args:
+        signup: The rider's signup.
+        request: The HttpRequest to take the host from, or None.
+
+    Returns:
+        The URL, or None when it can't be built.
+
+    """
+    if request is None:
+        return None
+    try:
+        return request.build_absolute_uri(reverse("accounts:public_profile", kwargs={"user_id": signup.user_id}))
+    except Exception:
+        return None
+
+
+def enqueue_signup_notification(signup: EventSignup, *, request=None, post_to_channel: bool = True) -> None:
     """Enqueue the signup channel notification and the rider confirmation DM.
 
     The channel notification fires only when the event has a signup notification channel
@@ -224,29 +216,42 @@ def enqueue_signup_notification(signup: EventSignup, *, request=None) -> None:
     Args:
         signup: The newly created EventSignup.
         request: Optional HttpRequest; used to build absolute URLs.
+        post_to_channel: False for a rider someone else added: they are told, the channel isn't
+            (nobody asked them the questions it would show).
 
     """
-    profile_url: str | None = None
     my_events_url: str | None = None
     if request is not None:
-        from django.urls import reverse
-
-        try:
-            profile_url = request.build_absolute_uri(
-                reverse("accounts:public_profile", kwargs={"user_id": signup.user_id})
-            )
-        except Exception:
-            profile_url = None
         try:
             my_events_url = request.build_absolute_uri(reverse("events:my_events"))
         except Exception:
             my_events_url = None
 
-    if signup.event.signup_notification_channel_id:
+    if post_to_channel and signup.event.signup_notification_channel_id:
+        profile_url = _profile_url(signup, request)
         notify_signup_to_channel.enqueue(signup_id=signup.pk, profile_url=profile_url)
 
     if signup.user.discord_id:
         dm_signup_confirmation.enqueue(signup_id=signup.pk, my_events_url=my_events_url)
+
+
+def enqueue_signup_update(signup: EventSignup, before: dict, *, request=None) -> None:
+    """Enqueue an "Updated" channel post when a rider changed an answer the message shows.
+
+    Args:
+        signup: The signup, saved with its new answers.
+        before: ``signup_message.answers_of`` the signup before the edit.
+        request: Optional HttpRequest; used to build absolute URLs.
+
+    """
+    event = signup.event
+    if not event.signup_notification_channel_id:
+        return
+    changed = changed_keys(event, active_questions(event), before, answers_of(signup))
+    if changed:
+        notify_signup_to_channel.enqueue(
+            signup_id=signup.pk, profile_url=_profile_url(signup, request), changed=changed
+        )
 
 
 @task

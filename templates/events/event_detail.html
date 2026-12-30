@@ -125,6 +125,16 @@
                 </a>
               </li>
               {% endif %}
+              {% if can_manage_signup_message %}
+              <li>
+                <a href="{% url 'events:signup_message' event.pk %}">
+                  <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" />
+                  </svg>
+                  Signup message
+                </a>
+              </li>
+              {% endif %}
               <li{% if not can_add_members %} class="menu-disabled"{% endif %}>
                 <button type="button"
                         {% if can_add_members %}onclick="document.getElementById('add_members_modal').showModal()"{% else %}disabled title="Requires the event head captain role, app admin, or superuser"{% endif %}>

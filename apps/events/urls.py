@@ -16,6 +16,7 @@ from apps.events.series_views import (
     series_stages_view,
     stage_courses_view,
 )
+from apps.events.signup_message_views import signup_message_channel_view, signup_message_view
 from apps.events.signup_status_views import signup_status_view, signup_statuses_view
 from apps.events.views import (
     add_members_search_view,
@@ -112,6 +113,8 @@ urlpatterns = [
     path("<int:pk>/signup/", event_signup_view, name="event_signup"),
     path("<int:pk>/signup-questions/", signup_questions_view, name="signup_questions"),
     path("<int:pk>/signup-statuses/", signup_statuses_view, name="signup_statuses"),
+    path("<int:pk>/signup-message/", signup_message_view, name="signup_message"),
+    path("<int:pk>/signup-message/channel/", signup_message_channel_view, name="signup_message_channel"),
     path("<int:event_pk>/signups/<int:signup_pk>/status/", signup_status_view, name="signup_status"),
     path("<int:pk>/stages/", series_stages_view, name="series_stages"),
     path("<int:pk>/stages/<int:stage_pk>/courses/", stage_courses_view, name="stage_courses"),

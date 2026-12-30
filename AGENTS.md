@@ -91,7 +91,7 @@ Read these helpers before touching event/squad views — most non-trivial behavi
 - `coordinator_role_ids` ("Regional/Group Coordinators") — multi-select restricted to roles starting with `EVENT_ROLE_PREFIXES`; same server-side re-validation
 - Role Setup (`/events/<id>/role-setup/`): editable by `assign_roles` or event head captain. Manage Roles (`/events/<id>/manage-roles/`): same gate
 - Discord thread actions ("Save & Create Thread" / "Save & Post Update") require `status=confirmed`, riders selected, and `squad.discord_channel_id`. Both go through `apps/accounts/discord_service.py`; the resulting URL lands on `slot.thread_link`. Captain, vice-captain, and substitute are added to `allowed_user_ids` so they get pinged even when not racing
-- `signup_notification_channel_id` on `Event`: `0` disables per-rider signup notifications
+- `signup_notification_channel_id` on `Event`: `0` disables per-rider signup notifications; `signup_message_fields` is what the message carries (`apps/events/signup_message.py`, chosen at `/events/<id>/signup-message/`)
 - All grid/response/slot times stored in UTC, converted at render. `EventSignup.signup_timezone` and `signup_squad_gender` are only saved when the matching `*_required` flag is on
 
 ### Authentication (django-allauth)
