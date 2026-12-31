@@ -27,7 +27,13 @@ from apps.accounts.utils import resolve_country
 from apps.rider_data.models import velo2_categories_by_zwid
 from apps.rider_data.services import last_successful_sync
 from apps.rider_data.tasks import refresh_zwift_profile
-from apps.team.context_processors import SQUAD_EXPIRING_CACHE_PREFIX, SQUAD_EXPIRING_CACHE_TIMEOUT
+from apps.team.context_processors import (
+    SQUAD_EXPIRING_CACHE_PREFIX,
+    SQUAD_EXPIRING_CACHE_TIMEOUT,
+    own_reminder,
+    squad_reminder,
+    squad_reminder_payload,
+)
 from apps.team.forms import (
     MembershipApplicationAdminForm,
     MembershipApplicationApplicantForm,
@@ -35,6 +41,7 @@ from apps.team.forms import (
     TeamLinkForm,
 )
 from apps.team.models import MembershipApplication, RaceReadyRecord, RecordView, RosterFilter, TeamLink
+from apps.team.reminder_banners import OWN_BANNER, SQUAD_BANNER, hide_until_tomorrow
 from apps.team.rosterv2 import (
     DEFAULT_SORT,
     EXPIRING_WINDOWS,
@@ -3039,20 +3046,46 @@ def squad_expiring_modal_view(request: HttpRequest) -> HttpResponse:
 
     """
     summary = squad_expiring_summary(request.user)
-    # Seed the banner's cache with the count we just computed. Rendering this partial runs the
+    # Seed the banner's cache with the answer we just computed. Rendering this partial runs the
     # squad_expiring_verifications context processor, which on a miss would compute the very
-    # same summary a second time -- doubling a cold modal open. Same key, same payload shape
-    # and same sentinel (``False`` means "computed, nothing to remind about").
-    count = summary["rider_count"]
+    # same summary a second time -- doubling a cold modal open. Same key and same payload.
     cache.set(
         f"{SQUAD_EXPIRING_CACHE_PREFIX}:{request.user.pk}",
-        {"count": count} if count else False,
+        squad_reminder_payload(summary),
         SQUAD_EXPIRING_CACHE_TIMEOUT,
     )
     logfire.info(
         "Squad expiring verification modal viewed",
         user_id=request.user.id,
         squads=len(summary["squads"]),
-        riders=count,
+        riders=summary["rider_count"],
     )
     return render(request, "team/partials/_squad_expiring_modal.html", summary)
+
+
+@login_required
+@require_POST
+def hide_reminder_view(request: HttpRequest, banner: str) -> HttpResponse:
+    """Hide one of the verification reminder banners until the rider's next day.
+
+    What the banner is about is read here rather than sent by the page, so the request can only
+    ever say "close it". See ``reminder_banners`` for when it comes back.
+
+    Args:
+        request: The HTTP request.
+        banner: Which banner, ``reminder_banners.OWN_BANNER`` or ``SQUAD_BANNER``.
+
+    Returns:
+        The note that takes the banner's place, for htmx to swap in.
+
+    Raises:
+        Http404: If there is no such banner.
+
+    """
+    reminders = {OWN_BANNER: own_reminder, SQUAD_BANNER: squad_reminder}
+    if banner not in reminders:
+        raise Http404("No such banner")
+    if payload := reminders[banner](request):
+        hide_until_tomorrow(request, banner, payload["items"])
+        logfire.info("Reminder banner hidden for the day", user_id=request.user.id, banner=banner)
+    return render(request, "team/partials/_reminder_hidden.html")

@@ -85,6 +85,14 @@
   outline-color: var(--color-info-content) !important;
 }
 
+/* The verification reminders fill their line edge to edge, so an outset ring would be cut off by
+ * the screen and the next line. Tucked inside, in the line's own text colour. */
+#verification-reminder :focus-visible,
+#squad-reminder :focus-visible {
+  outline-color: currentColor !important;
+  outline-offset: -4px !important;
+}
+
 /*
  * Text size preference.
  * --------------------

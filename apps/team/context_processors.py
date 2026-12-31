@@ -7,6 +7,7 @@ import logfire
 from django.core.cache import cache
 
 from apps.team.models import RaceReadyRecord
+from apps.team.reminder_banners import OWN_BANNER, SQUAD_BANNER, is_hidden
 from apps.team.services import records_decidable_by
 
 if TYPE_CHECKING:
@@ -18,9 +19,10 @@ PENDING_VERIFICATION_CACHE_PREFIX = "pending_verification_count:v2"
 PENDING_VERIFICATION_CACHE_TIMEOUT = 60  # seconds
 
 # v2: a weight record the rider's OTHER weight record supersedes no longer warns, where the
-# category accepts either one. v3: nor does a type a renewal awaiting review has answered.
+# category accepts either one. v3: nor does a type a renewal awaiting review has answered. v4: a
+# required verification that has just expired warns too, and the payload says what it is about.
 # A different set of warnings each time, so a different key.
-EXPIRING_VERIFICATION_CACHE_PREFIX = "expiring_verifications:v3"
+EXPIRING_VERIFICATION_CACHE_PREFIX = "expiring_verifications:v4"
 EXPIRING_VERIFICATION_CACHE_TIMEOUT = 360  # seconds
 #: Session key: when the rider last submitted or deleted one of their own records. It is part
 #: of the banner's cache key because the cache is per web worker and the session is not, so the
@@ -29,9 +31,18 @@ OWN_RECORDS_CHANGED_SESSION_KEY = "verification_records_changed"
 
 # v2: the count now follows the rider's REQUIRED verifications (services.verification_coverage_bulk)
 # instead of every type they hold, so the same squad yields a different number. A new meaning,
-# so a new key -- otherwise captains read the old, wrong count for the whole cache window.
-SQUAD_EXPIRING_CACHE_PREFIX = "squad_expiring_verifications:v2"
+# so a new key -- otherwise captains read the old, wrong count for the whole cache window. v3: the
+# payload also carries the riders' ids, which bring a closed banner back when a new one joins them.
+SQUAD_EXPIRING_CACHE_PREFIX = "squad_expiring_verifications:v3"
 SQUAD_EXPIRING_CACHE_TIMEOUT = 360  # seconds
+
+#: What the rider's banner calls each type. The model's labels ("Weight Full") read as a form's.
+BANNER_TYPE_LABELS = {
+    "weight_full": "Full weight",
+    "weight_light": "Light weight",
+    "height": "Height",
+    "power": "Power",
+}
 
 
 def note_own_records_changed(request: HttpRequest) -> None:
@@ -91,19 +102,39 @@ def pending_verification_count(request: HttpRequest) -> dict[str, int]:
 
 
 def expiring_verifications(request: HttpRequest) -> dict:
-    """Expose the current user's soon-to-expire Race Verified records.
+    """Expose the rider's own verification reminder, unless they closed it for the day.
 
-    Drives the warning banner in ``base.html``. Records are first reconciled per
-    ``verify_type`` (``covering_records_by_type``) so a type the rider has already
-    renewed — a newer same-type record with more days left — never raises a warning
-    for the old expiring record it replaced. A *type* counts as "expiring soon" when
+    Drives the warning banner in ``base.html``. Runs no query for anonymous users.
+
+    Args:
+        request: The HTTP request.
+
+    Returns:
+        Dictionary with ``expiring_verifications`` -- :func:`own_reminder`'s payload, or None.
+
+    """
+    payload = own_reminder(request)
+    if payload and is_hidden(request, OWN_BANNER, payload["items"]):
+        payload = None
+    return {"expiring_verifications": payload}
+
+
+def own_reminder(request: HttpRequest) -> dict | None:
+    """Work out what the rider's own verification banner has to say, closed or not.
+
+    Records are first reconciled per ``verify_type`` (``covering_records_by_type``) so a
+    type the rider has already renewed — a newer same-type record with more days left —
+    never raises a warning for the old expiring record it replaced. A *type* counts as "expiring soon" when
     its longest-lived verified record has a finite expiry whose ``days_remaining``
     is inside ``services.is_expiring_soon`` — the single definition the
     ``warn_expiring_verifications`` DM task also uses, so the two cannot disagree
     about the boundary. That window is ``0..max(EXPIRE_WARNING_DAYS)``: a record
-    expiring TODAY still counts, because the rider can still act on it. Records
-    that have already lapsed are excluded — that is a "lost race ready" state
-    needing different wording, not an "expiring" warning.
+    expiring TODAY still counts, because the rider can still act on it.
+
+    A requirement of the rider's category that has already LAPSED is a different message,
+    "has expired", and the worse one, so it leads (``services.lapsed_requirements``, for
+    ``EXPIRED_NOTICE_DAYS`` after the day). Before, the banner left at the very moment the
+    rider stopped being able to race. The DM task still leaves lapsed records alone.
 
     Reconciliation then happens a second time ACROSS types, through
     ``services.superseded_weight_types``: in a category that accepts either weight
@@ -135,13 +166,14 @@ def expiring_verifications(request: HttpRequest) -> dict:
         request: The HTTP request.
 
     Returns:
-        Dictionary with ``expiring_verifications`` — either ``None`` or a dict
-        with ``count``, ``soonest_type`` (display label) and ``soonest_days``.
+        None, or a dict with ``count``, ``expired`` (whether the one it names has already
+        lapsed), ``soonest_type`` (display label), ``soonest_days`` (None when expired) and
+        ``items`` (what it is about, for ``reminder_banners``).
 
     """
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated:
-        return {"expiring_verifications": None}
+        return None
 
     session = getattr(request, "session", None)
     changed = session.get(OWN_RECORDS_CHANGED_SESSION_KEY, 0) if session is not None else 0
@@ -149,7 +181,7 @@ def expiring_verifications(request: HttpRequest) -> dict:
     cached = cache.get(cache_key)
     if cached is not None:
         # ``False`` is the sentinel for "computed, nothing expiring".
-        return {"expiring_verifications": cached or None}
+        return cached or None
 
     with logfire.span("expiring_verifications", user_id=user.pk):
         from django.utils import timezone
@@ -158,6 +190,7 @@ def expiring_verifications(request: HttpRequest) -> dict:
             covering_records_by_type,
             get_user_required_verification_types,
             is_expiring_soon,
+            lapsed_requirements,
             record_days_left,
             renewal_pending_types,
             superseded_weight_types,
@@ -185,35 +218,75 @@ def expiring_verifications(request: HttpRequest) -> dict:
         # to parse EXPIRE_WARNING_DAYS separately while claiming to be in lockstep, and they
         # disagreed about the last day: the banner vanished when a record expired today, and
         # the rider lost the warning on the one day it was most urgent.
-        expiring = [
-            covering[vtype]
-            for vtype, days in days_by_type.items()
-            if vtype not in superseded and is_expiring_soon(days)
-        ]
-        if expiring:
-            # A renewal already submitted answers its warning. Read only when something is
-            # expiring, so most riders pay no extra query.
+        expiring = [vtype for vtype, days in days_by_type.items() if vtype not in superseded and is_expiring_soon(days)]
+        lapsed = lapsed_requirements(required_types, days_by_type)
+        if expiring or lapsed:
+            # A renewal already submitted answers its warning. Read only when there is one to
+            # answer, so most riders pay no extra query.
             pending = user.race_ready_records.filter(status=RaceReadyRecord.Status.PENDING).only(
                 "verify_type", "record_date"
             )
             renewed = renewal_pending_types(required_types, days_by_type, pending, validity_by_type, today)
-            expiring = [record for record in expiring if record.verify_type not in renewed]
+            expiring = [vtype for vtype in expiring if vtype not in renewed]
+            lapsed = [requirement for requirement in lapsed if not requirement.types & renewed]
         payload: dict | bool = False
-        if expiring:
-            soonest = min(expiring, key=lambda r: days_by_type[r.verify_type])
+        if expiring or lapsed:
+            soonest = min(expiring, key=days_by_type.__getitem__, default=None)
+            if lapsed:
+                # An either-weight requirement has no single type to name, so it keeps "Weight".
+                types = lapsed[0].types
+                label = BANNER_TYPE_LABELS.get(min(types), lapsed[0].label) if len(types) == 1 else lapsed[0].label
+            else:
+                label = BANNER_TYPE_LABELS.get(soonest, soonest)
             payload = {
-                "count": len(expiring),
-                "soonest_type": soonest.get_verify_type_display(),
-                "soonest_days": days_by_type[soonest.verify_type],
+                "count": len(expiring) + len(lapsed),
+                "expired": bool(lapsed),
+                "soonest_type": label,
+                "soonest_days": None if lapsed else days_by_type[soonest],
+                "items": [*expiring, *(f"expired:{requirement.label}" for requirement in lapsed)],
             }
 
     cache.set(cache_key, payload, EXPIRING_VERIFICATION_CACHE_TIMEOUT)
     logfire.debug("expiring_verifications computed", user_id=user.pk, payload=payload)
-    return {"expiring_verifications": payload or None}
+    return payload or None
 
 
 def squad_expiring_verifications(request: HttpRequest) -> dict:
-    """Expose how many of a captain's squad-mates cannot race, or soon will not be able to.
+    """Expose a captain's squad reminder, unless they closed it for the day.
+
+    Drives the captain banner in ``base.html``.
+
+    Args:
+        request: The HTTP request.
+
+    Returns:
+        Dictionary with ``squad_expiring_verifications`` -- :func:`squad_reminder`'s payload,
+        or None.
+
+    """
+    payload = squad_reminder(request)
+    if payload and is_hidden(request, SQUAD_BANNER, payload["items"]):
+        payload = None
+    return {"squad_expiring_verifications": payload}
+
+
+def squad_reminder_payload(summary: dict) -> dict | bool:
+    """Turn ``services.squad_expiring_summary`` into what the banner caches.
+
+    Args:
+        summary: The summary.
+
+    Returns:
+        A dict with ``count`` (distinct riders to remind) and ``items`` (their ids, for
+        ``reminder_banners``), or ``False``, the cache's "computed, nothing to remind about".
+
+    """
+    riders = {row["user"].pk for group in summary["squads"] for row in group["rows"]}
+    return {"count": len(riders), "items": sorted(riders)} if riders else False
+
+
+def squad_reminder(request: HttpRequest) -> dict | None:
+    """Count a captain's squad-mates who cannot race, or soon will not be able to, closed or not.
 
     The count follows the rider's REQUIRED verifications
     (``services.verification_coverage_bulk``, the race-ready rule itself), so it agrees with
@@ -224,10 +297,10 @@ def squad_expiring_verifications(request: HttpRequest) -> dict:
     ``User.is_race_ready``, so this can still name a rider the badge has not caught up with,
     for up to ``SCHEDULER_REFRESH_ALL_RACE_READY_HOURS`` after a record lapses.
 
-    Drives the captain banner in ``base.html``. Only the count is cached and rendered; the
-    names, links and days are fetched on click by ``squad_expiring_modal_view``. Note the
-    summary itself IS computed here to get that count -- the row-building costs no extra
-    queries, but this is why ``squad_expiring_summary`` hoists its Constance reads instead of
+    Only the count and the riders' ids are cached, and only the count is rendered; the names,
+    links and days are fetched on click by ``squad_expiring_modal_view``. Note the summary
+    itself IS computed here to get that count -- the row-building costs no extra queries, but
+    this is why ``squad_expiring_summary`` hoists its Constance reads instead of
     leaving them to ``days_remaining``.
 
     Distinct from the rider's own ``expiring_verifications`` banner in both audience and
@@ -244,26 +317,24 @@ def squad_expiring_verifications(request: HttpRequest) -> dict:
         request: The HTTP request.
 
     Returns:
-        Dictionary with ``squad_expiring_verifications`` -- ``None``, or a dict with
-        ``count`` (distinct riders to remind).
+        :func:`squad_reminder_payload`'s dict, or None.
 
     """
     user = getattr(request, "user", None)
     if user is None or not user.is_authenticated or not user.is_team_member:
-        return {"squad_expiring_verifications": None}
+        return None
 
     cache_key = f"{SQUAD_EXPIRING_CACHE_PREFIX}:{user.pk}"
     cached = cache.get(cache_key)
     if cached is not None:
         # ``False`` is the sentinel for "computed, nothing to remind about".
-        return {"squad_expiring_verifications": cached or None}
+        return cached or None
 
     with logfire.span("squad_expiring_verifications", user_id=user.pk):
         from apps.team.services import squad_expiring_summary
 
-        count = squad_expiring_summary(user)["rider_count"]
-        payload: dict | bool = {"count": count} if count else False
+        payload = squad_reminder_payload(squad_expiring_summary(user))
 
     cache.set(cache_key, payload, SQUAD_EXPIRING_CACHE_TIMEOUT)
-    logfire.debug("squad_expiring_verifications computed", user_id=user.pk, count=count)
-    return {"squad_expiring_verifications": payload or None}
+    logfire.debug("squad_expiring_verifications computed", user_id=user.pk, count=payload["count"] if payload else 0)
+    return payload or None

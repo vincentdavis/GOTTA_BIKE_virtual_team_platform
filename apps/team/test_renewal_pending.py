@@ -4,8 +4,8 @@ The rider's banner and the expiry DM both ask them to renew. Once they have, the
 and invites a second submission, so a pending record of the same type -- or of either weight
 type, where the category accepts either -- quiets it, but only when it would cover longer than
 the record covering the type now. A rejection or a deletion brings the warning back. Guards
-``services.renewal_pending_types`` and its two consumers, and the submit flow that takes the
-banner down in place.
+``services.renewal_pending_types`` and its two consumers, and that submitting or deleting a
+record reaches the very next page.
 """
 
 from unittest.mock import patch
@@ -22,8 +22,7 @@ from apps.team.models import RaceReadyRecord
 from apps.team.tasks import warn_expiring_verifications
 
 PENDING = RaceReadyRecord.Status.PENDING
-BANNER_UP = 'id="expiring-verification-banner" class="bg-warning'
-BANNER_EMPTY = 'id="expiring-verification-banner"></div>'
+BANNER = 'id="verification-reminder"'
 
 
 @pytest.fixture(autouse=True)
@@ -78,7 +77,7 @@ def test_the_warning_returns_when_the_renewal_is_rejected(verification_factory, 
     renewal.status = RaceReadyRecord.Status.REJECTED
     renewal.save()
 
-    assert _banner(user)["soonest_type"] == "Weight Full"
+    assert _banner(user)["soonest_type"] == "Full weight"
 
 
 @pytest.mark.django_db
@@ -86,7 +85,7 @@ def test_a_pending_record_of_another_type_leaves_the_warning(verification_factor
     verification_factory(user, "weight_full", days_ago=110)
     verification_factory(user, "height", status=PENDING)
 
-    assert _banner(user)["soonest_type"] == "Weight Full"
+    assert _banner(user)["soonest_type"] == "Full weight"
 
 
 @pytest.mark.django_db
@@ -107,7 +106,7 @@ def test_only_the_renewed_type_goes_quiet(verification_factory, user):
 
     banner = _banner(user)
 
-    assert (banner["count"], banner["soonest_type"], banner["soonest_days"]) == (1, "Weight Full", 10)
+    assert (banner["count"], banner["soonest_type"], banner["soonest_days"]) == (1, "Full weight", 10)
 
 
 @pytest.mark.django_db
@@ -129,7 +128,7 @@ def test_where_only_full_weight_counts_a_pending_light_weight_does_not(
     verification_factory(user, "weight_full", days_ago=110)
     verification_factory(user, "weight_light", status=PENDING)
 
-    assert _banner(user)["soonest_type"] == "Weight Full"
+    assert _banner(user)["soonest_type"] == "Full weight"
 
 
 # --- The expiry DM ---------------------------------------------------------------------------
@@ -223,21 +222,26 @@ def _submit(client, verify_type: str):
 
 
 def _page(client) -> str:
-    return client.get(reverse("accounts:verification")).content.decode()
+    """Open a page other than the verification page, which leaves the reminder off.
+
+    Returns:
+        The page.
+
+    """
+    return client.get(reverse("accounts:profile")).content.decode()
 
 
 @pytest.mark.django_db
-def test_submitting_a_renewal_takes_the_banner_down_at_once(client, rider, verification_factory):
+def test_submitting_a_renewal_takes_the_banner_off_the_next_page(client, rider, verification_factory):
     verification_factory(rider, "weight_light", days_ago=25)  # 5 days left
     client.force_login(rider)
-    assert BANNER_UP in _page(client)  # and now cached
+    assert BANNER in _page(client)  # and now cached
 
-    body = _submit(client, "weight_light").content.decode()
+    _submit(client, "weight_light")
 
-    assert '<div id="expiring-verification-banner" hx-swap-oob="true"></div>' in body
     # The cached banner is keyed by the session stamp the submit moved, so the next page --
     # served by whichever web worker, each with its own cache -- reads the records again.
-    assert BANNER_EMPTY in _page(client)
+    assert BANNER not in _page(client)
 
 
 @pytest.mark.django_db
@@ -245,9 +249,9 @@ def test_submitting_another_type_leaves_the_banner_up(client, rider, verificatio
     verification_factory(rider, "weight_light", days_ago=25)
     client.force_login(rider)
 
-    body = _submit(client, "height").content.decode()
+    _submit(client, "height")
 
-    assert '<div id="expiring-verification-banner" hx-swap-oob="true" class="bg-warning' in body
+    assert BANNER in _page(client)
 
 
 @pytest.mark.django_db
@@ -255,8 +259,8 @@ def test_deleting_the_renewal_brings_the_banner_back(client, rider, verification
     verification_factory(rider, "weight_light", days_ago=25)
     renewal = verification_factory(rider, "weight_light", status=PENDING)
     client.force_login(rider)
-    assert BANNER_EMPTY in _page(client)  # and now cached
+    assert BANNER not in _page(client)  # and now cached
 
     client.post(reverse("accounts:verification_delete"), {"record_ids": [renewal.pk]})
 
-    assert BANNER_UP in _page(client)
+    assert BANNER in _page(client)

@@ -1364,9 +1364,6 @@ def submit_race_ready(request: HttpRequest) -> HttpResponse:
                     "weight_instructions_url": config.WEIGHT_INSTRUCTIONS_URL,
                     "height_instructions_url": config.HEIGHT_INSTRUCTIONS_URL,
                     "unit_preference": request.user.unit_preference,
-                    # The page does not reload, so the banner is sent again out of band: it
-                    # leaves if this renewal answered it.
-                    "banner_oob": True,
                 },
             )
         return redirect("accounts:verification")

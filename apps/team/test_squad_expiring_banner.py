@@ -186,7 +186,7 @@ def test_the_banner_shows_for_a_captain_of_an_opted_in_squad(client, user_model,
 
     body = _banner(client, captain)
 
-    assert "Remind your Squad-mates: 1 Expiring" in body
+    assert "1 squad-mate needs verifying" in body
 
 
 @pytest.mark.django_db
@@ -196,7 +196,7 @@ def test_no_banner_when_the_squad_has_not_opted_in(client, user_model, squad, ca
     squad.save(update_fields=["notify_captain_expiring_verification"])
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates" not in _banner(client, captain)
+    assert 'id="squad-reminder"' not in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -215,7 +215,7 @@ def test_no_banner_once_the_event_has_ended(client, user_model, squad, captain, 
     event.save(update_fields=["end_date"])
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates" not in _banner(client, captain)
+    assert 'id="squad-reminder"' not in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -225,7 +225,7 @@ def test_the_banner_shows_on_the_event_final_day(client, user_model, squad, capt
     event.save(update_fields=["end_date"])
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates: 1 Expiring" in _banner(client, captain)
+    assert "1 squad-mate needs verifying" in _banner(client, captain)
 
 
 # --- who counts as a squad-mate --------------------------------------------------------
@@ -236,7 +236,7 @@ def test_a_pending_applicant_is_not_a_squad_mate(client, user_model, squad, capt
     """They have not joined; a captain chasing their verification is chasing a stranger."""
     _expiring_member(user_model, squad, "Ana", 5, status=SquadMember.Status.PENDING)
 
-    assert "Remind your Squad-mates" not in _banner(client, captain)
+    assert 'id="squad-reminder"' not in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -253,20 +253,20 @@ def test_a_member_whose_verification_is_not_expiring_is_not_counted(client, user
     )
     _height(healthy)
 
-    assert "Remind your Squad-mates: 1 Expiring" in _banner(client, captain)
+    assert "1 squad-mate needs verifying" in _banner(client, captain)
 
 
 @pytest.mark.django_db
 def test_an_already_lapsed_rider_is_counted(client, user_model, squad, captain):
     """The worst case, not an excluded one: they cannot race at all.
 
-    The rider's own banner still excludes lapsed records -- "renew this" and "you have lost
-    Race Verified" are different things to tell the person themselves -- but to a captain
-    chasing a roster they are one list, so the captain view uses a wider predicate.
+    The rider's own banner says "has expired" rather than "expires in" -- different things to
+    tell the person themselves -- but to a captain chasing a roster they are one list, so the
+    captain view uses a wider predicate.
     """
     _expiring_member(user_model, squad, "Ana", -5)
 
-    assert "Remind your Squad-mates: 1 Expiring" in _banner(client, captain)
+    assert "1 squad-mate needs verifying" in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -295,10 +295,10 @@ def test_lapsed_riders_sort_above_the_merely_expiring(client, user_model, squad,
 
 
 @pytest.mark.django_db
-def test_the_rider_own_banner_still_excludes_lapsed_records(user_model, squad):
-    """Widening the captain view must not widen the rider's, or the DM task starts lying.
+def test_the_expiry_dm_still_excludes_lapsed_records(user_model, squad):
+    """Widening the captain view must not widen the rider's window, or the DM task starts lying.
 
-    is_expiring_soon is the shared definition behind the rider banner AND
+    is_expiring_soon is the shared definition behind the rider banner's "expires in" AND
     warn_expiring_verifications; if this ever starts returning True for a lapsed record,
     riders get DMs telling them to renew something that has already gone.
     """
@@ -333,7 +333,7 @@ def test_a_vice_captain_gets_the_banner_too(client, user_model, squad, captain):
     squad.vice_captains.add(vc)
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates: 1 Expiring" in _banner(client, vc)
+    assert "1 squad-mate needs verifying" in _banner(client, vc)
 
 
 @pytest.mark.django_db
@@ -343,7 +343,7 @@ def test_a_plain_member_does_not_see_another_squads_business(client, user_model,
     rider.permission_overrides = {"team_member": True}
     rider.save(update_fields=["permission_overrides"])
 
-    assert "Remind your Squad-mates" not in _banner(client, rider)
+    assert 'id="squad-reminder"' not in _banner(client, rider)
 
 
 @pytest.mark.django_db
@@ -477,7 +477,7 @@ def test_a_playing_captain_is_not_in_their_own_reminder_list(client, user_model,
     )
 
     assert _summary(captain)["rider_count"] == 0
-    assert "Remind your Squad-mates" not in _banner(client, captain)
+    assert 'id="squad-reminder"' not in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -491,7 +491,7 @@ def test_a_hidden_event_does_not_banner_its_captains(client, user_model, squad, 
     event.save(update_fields=["visible"])
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates" not in _banner(client, captain)
+    assert 'id="squad-reminder"' not in _banner(client, captain)
 
 
 @pytest.mark.django_db
@@ -503,7 +503,7 @@ def test_no_banner_for_a_user_the_modal_would_refuse(client, user_model, squad):
     squad.captains.add(lapsed_member)
     _expiring_member(user_model, squad, "Ana", 5)
 
-    assert "Remind your Squad-mates" not in _banner(client, lapsed_member)
+    assert 'id="squad-reminder"' not in _banner(client, lapsed_member)
 
 
 @pytest.mark.django_db
@@ -553,7 +553,7 @@ def test_a_member_with_nothing_verified_is_counted(client, user_model, squad, ca
     """The rider who never started is at least as far from racing as the one who lapsed."""
     _bare_member(user_model, squad, "Ana")
 
-    assert "Remind your Squad-mates: 1 Expiring" in _banner(client, captain)
+    assert "1 squad-mate needs verifying" in _banner(client, captain)
 
 
 @pytest.mark.django_db

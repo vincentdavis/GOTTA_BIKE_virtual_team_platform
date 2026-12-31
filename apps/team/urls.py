@@ -28,6 +28,7 @@ urlpatterns = [
         views.squad_expiring_modal_view,
         name="squad_expiring_modal",
     ),
+    path("reminders/<slug:banner>/hide/", views.hide_reminder_view, name="hide_reminder"),
     path("verification/<int:pk>/", views.verification_record_detail_view, name="verification_record_detail"),
     path(
         "verification/<int:pk>/media/",

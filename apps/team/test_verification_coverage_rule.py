@@ -427,7 +427,7 @@ def test_the_banner_count_equals_the_modals_distinct_riders(client, captain, squ
     body = _banner(client, captain)
 
     assert summary["rider_count"] == 2
-    assert f"Remind your Squad-mates: {summary['rider_count']} Expiring" in body
+    assert f"{summary['rider_count']} squad-mates need verifying" in body
     assert len({row["user"].pk for group in summary["squads"] for row in group["rows"]}) == 2
 
 
@@ -487,7 +487,7 @@ def test_the_riders_own_banner_does_not_nag_about_a_superseded_weight(client, ri
 
     body = _banner(client, rider)
 
-    assert "verification expires in" not in body
+    assert 'id="verification-reminder"' not in body
 
 
 @pytest.mark.django_db
@@ -503,11 +503,9 @@ def test_the_riders_own_banner_still_warns_when_both_weights_are_going(client, r
 
     body = _banner(client, rider)
 
-    # The banner's sentence wraps across lines in the template, so match its two halves
-    # rather than one string that only exists after HTML whitespace collapsing.
-    assert "verification expires in" in body
+    assert "expires in 5 days" in body
     # Which of the two is named is a tie-break detail; that BOTH are counted is the point.
-    assert "2 verifications expiring soon" in body
+    assert "(+1 more)" in body
 
 
 @pytest.mark.django_db

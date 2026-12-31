@@ -289,10 +289,12 @@ def test_the_banner_and_the_dm_share_one_window_definition(rider, rf):
 
 @pytest.mark.django_db
 @override_config(EXPIRE_WARNING_DAYS="[15, 7, 3, 1, 0]")
-def test_a_lapsed_record_warns_on_neither_surface(rider, rf):
+def test_a_lapsed_record_the_rider_does_not_need_warns_on_neither_surface(rider, rf):
     """Expired is not expiring -- it needs different wording, not "expires in -4 days".
 
-    Catch-up matching would otherwise serve a lapsed record the 0-day threshold.
+    Catch-up matching would otherwise serve a lapsed record the 0-day threshold. The banner has
+    that wording for a verification the rider's category needs (test_reminder_banners.py); this
+    one it does not.
     """
     from apps.team.context_processors import expiring_verifications
 

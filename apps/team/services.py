@@ -1752,6 +1752,36 @@ def superseded_weight_types(required_types, days_by_type: dict[str, int | None])
     return {t for t, days in held.items() if days < best}
 
 
+#: Days after a required verification lapses that the rider's own banner still says so. Bounded so
+#: that a member who has stopped racing is not reminded for ever.
+EXPIRED_NOTICE_DAYS = 30
+
+
+def lapsed_requirements(required_types, days_by_type: dict[str, int | None]) -> list[Requirement]:
+    """Find the requirements of the rider's category whose best record expired in the last few weeks.
+
+    What the rider's banner turns to once "expires in N days" is over: judged per requirement,
+    as :func:`_coverage_from` judges it, so an expired ``weight_full`` says nothing while a
+    ``weight_light`` still covers the same requirement, and an expired record of a type the
+    category does not ask for says nothing at all. A requirement the rider never held is
+    missing rather than lapsed, and is left to the verification page.
+
+    Args:
+        required_types: The rider's required verify_types.
+        days_by_type: Signed days remaining per covering verify_type (None = never expires).
+
+    Returns:
+        The lapsed requirements, most recently lapsed first.
+
+    """
+    lapsed: list[tuple[int, Requirement]] = []
+    for requirement in requirements_for(required_types):
+        held = [days_by_type[t] for t in requirement.types if t in days_by_type]
+        if held and None not in held and -EXPIRED_NOTICE_DAYS <= max(held) < 0:
+            lapsed.append((max(held), requirement))
+    return [requirement for _days, requirement in sorted(lapsed, key=lambda pair: -pair[0])]
+
+
 def renewal_pending_types(
     required_types,
     days_by_type: dict[str, int | None],
@@ -1792,7 +1822,9 @@ def renewal_pending_types(
         answers = either_weight if record.verify_type in either_weight else {record.verify_type}
         for verify_type in answers:
             current = days_by_type.get(verify_type)
-            if current is not None and (would_cover is None or would_cover > current):
+            # Never below today: a record already past its own window renews nothing, even
+            # when the one it follows lapsed longer ago.
+            if current is not None and (would_cover is None or would_cover > max(current, -1)):
                 renewed.add(verify_type)
     return renewed
 

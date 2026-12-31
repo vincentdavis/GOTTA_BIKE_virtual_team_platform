@@ -45,7 +45,7 @@ def test_record_within_window_is_flagged(_clear_cache, verification_factory, use
     assert payload is not None
     assert payload["count"] == 1
     assert payload["soonest_days"] == 10
-    assert payload["soonest_type"] == "Weight Full"
+    assert payload["soonest_type"] == "Full weight"
 
 
 @pytest.mark.django_db
@@ -56,8 +56,9 @@ def test_record_outside_window_is_ignored(_clear_cache, verification_factory, us
 
 
 @pytest.mark.django_db
-def test_expired_record_is_ignored(_clear_cache, verification_factory, user):
-    # Already past expiry (days_remaining negative) -> not an "expiring" warning.
+def test_an_expired_record_the_category_does_not_need_is_ignored(_clear_cache, verification_factory, user):
+    # No category, so light weight and height are what this rider needs: the full weight they
+    # let lapse costs them nothing.
     verification_factory(user, "weight_full", days_ago=130)
     assert expiring_verifications(_request(user))["expiring_verifications"] is None
 
@@ -99,5 +100,5 @@ def test_expiring_type_still_warns_when_only_other_type_is_covered(
     payload = expiring_verifications(_request(user))["expiring_verifications"]
     assert payload is not None
     assert payload["count"] == 1
-    assert payload["soonest_type"] == "Weight Full"
+    assert payload["soonest_type"] == "Full weight"
     assert payload["soonest_days"] == 1
