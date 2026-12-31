@@ -239,8 +239,9 @@
         {% endif %}
 
         <!-- Admin Section (conditional) -->
-        {% if user.is_app_admin or user.is_superuser %}
+        {% if user.is_app_admin or user.is_superuser or user.is_pages_admin %}
         <li class="menu-title mt-4">Admin</li>
+        {% if user.is_app_admin or user.is_superuser %}
         <!-- Configuration Submenu -->
         <li>
             <details {% if 'config' in request.path %}open{% endif %}>
@@ -274,6 +275,8 @@
                 </ul>
             </details>
         </li>
+        {% endif %}
+        {# A pages admin gets this link alone: the rest of the section refuses them. #}
         <li>
             <a href="{% url 'cms:page_list' %}" {% if request.resolver_match.namespace == 'cms' and request.resolver_match.url_name == 'page_list' %}class="menu-active" aria-current="page"{% endif %}>
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -282,6 +285,7 @@
                 Manage Pages
             </a>
         </li>
+        {% if user.is_app_admin or user.is_superuser %}
         <li>
             <a href="{% url 'analytics:dashboard' %}" {% if request.resolver_match.namespace == 'analytics' %}class="menu-active" aria-current="page"{% endif %}>
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -290,6 +294,7 @@
                 Analytics
             </a>
         </li>
+        {% endif %}
         {% endif %}
         {% endif %}
     </ul>

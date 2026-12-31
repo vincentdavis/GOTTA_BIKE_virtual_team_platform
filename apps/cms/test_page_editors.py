@@ -1,6 +1,7 @@
 """A page admin can name Discord roles whose holders edit one page, and nothing beyond it."""
 
 import pytest
+from bs4 import BeautifulSoup
 from constance.test import override_config
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
@@ -165,6 +166,27 @@ def test_an_editor_cannot_change_the_page_settings(client, page, editor) -> None
     assert page.editor_role_ids == [EDITOR_ROLE]
 
 
+def test_an_editor_cannot_add_other_editors(client, page, editor) -> None:
+    """Try every way in: the page's own form, a new page, and the Django admin."""
+    client.force_login(editor)
+    edit_url = reverse("cms:page_edit", args=[page.pk])
+    more_roles = _admin_post(title="Saved", editor_role_ids=[EDITOR_ROLE, OTHER_ROLE])
+
+    assert "Bike Mechanics" not in client.get(edit_url).content.decode()  # the roles are not even listed
+    assert client.post(edit_url, more_roles).status_code == 302
+    assert client.post(reverse("cms:page_create"), {**more_roles, "slug": "mine"}).status_code == 403
+    for is_staff in (False, True):
+        User.objects.filter(pk=editor.pk).update(is_staff=is_staff)
+        admin_url = reverse("admin:cms_page_change", args=[page.pk])
+        response = client.post(admin_url, {**more_roles, "editor_role_ids": f'["{EDITOR_ROLE}", "{OTHER_ROLE}"]'})
+        assert response.status_code == (403 if is_staff else 302)
+
+    page.refresh_from_db()
+    assert page.title == "Saved"  # their own change went in, the extra role did not
+    assert page.editor_role_ids == [EDITOR_ROLE]
+    assert Page.objects.count() == 1
+
+
 def test_an_editor_cannot_manage_pages(client, page, editor) -> None:
     client.force_login(editor)
     for url in (
@@ -225,3 +247,37 @@ def test_the_home_page_has_the_edit_button_for_its_editors(client, page, editor)
         assert "Edit page" not in client.get("/").content.decode()
         client.force_login(editor)
         assert "Edit page" in client.get("/").content.decode()
+
+
+# Finding the page list
+
+
+def _admin_menu(client, url: str) -> list[str]:
+    """Read the links under the sidebar's Admin heading.
+
+    Returns:
+        Their names, in order, or an empty list when there is no such heading.
+
+    """
+    soup = BeautifulSoup(client.get(url).content, "html.parser")
+    heading = soup.find("li", class_="menu-title", string="Admin")
+    if heading is None:
+        return []
+    return [link.get_text(strip=True) for item in heading.find_next_siblings("li") for link in item.find_all("a")]
+
+
+def test_a_pages_admin_has_only_the_page_list_in_the_admin_menu(client, page, pages_admin) -> None:
+    client.force_login(pages_admin)
+    assert _admin_menu(client, page.get_absolute_url()) == ["Manage Pages"]
+
+
+def test_an_app_admin_keeps_the_whole_admin_menu(client, page) -> None:
+    client.force_login(_user("appadmin", team_member=True, app_admin=True))
+    menu = _admin_menu(client, page.get_absolute_url())
+    assert menu[0] == "Site Settings"
+    assert menu[-2:] == ["Manage Pages", "Analytics"]
+
+
+def test_an_editor_has_no_admin_menu(client, page, editor) -> None:
+    client.force_login(editor)
+    assert _admin_menu(client, page.get_absolute_url()) == []
