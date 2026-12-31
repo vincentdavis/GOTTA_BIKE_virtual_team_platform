@@ -8,7 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.markdown_safe import validate_page_markdown, validate_site_markdown
-from apps.cms.validators import validate_accordions, validate_cards
+from apps.cms.validators import validate_accordions, validate_cards, validate_role_ids
 from gotta_bike_platform.retention import RetentionPolicy
 
 
@@ -21,6 +21,7 @@ class Page(models.Model):
     - Optional card sections above/below content
     - Optional accordion sections (collapsible items with Markdown content)
     - Access control (login required, team member required)
+    - Discord roles whose holders can edit the page
     - Navigation visibility settings
 
     Attributes:
@@ -40,6 +41,7 @@ class Page(models.Model):
         status: Draft or published status.
         require_login: Whether login is required to view.
         require_team_member: Whether team_member permission is required.
+        editor_role_ids: Discord role IDs whose holders can edit this page's title and content.
         created_at: Creation timestamp.
         updated_at: Last update timestamp.
         created_by: User who created the page.
@@ -158,7 +160,7 @@ class Page(models.Model):
         max_length=10,
         choices=Status.choices,
         default=Status.DRAFT,
-        help_text="Draft pages are only visible to admins",
+        help_text="Draft pages are only visible to page admins and the page's editors",
     )
     require_login = models.BooleanField(
         default=False,
@@ -167,6 +169,15 @@ class Page(models.Model):
     require_team_member = models.BooleanField(
         default=False,
         help_text="Require team_member permission to view this page",
+    )
+    editor_role_ids = models.JSONField(
+        default=list,
+        blank=True,
+        validators=[validate_role_ids],
+        help_text=(
+            "List of Discord role IDs (strings) whose holders can edit this page's title and content. "
+            "Page admins can always edit it."
+        ),
     )
 
     # Timestamps and tracking

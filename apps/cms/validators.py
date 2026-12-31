@@ -1,6 +1,6 @@
 """Checks on the parts of a site page that are stored as JSON.
 
-These say what is wrong when a page is saved. What keeps a page safe to open is the rendering:
+For text and addresses, these say what is wrong when a page is saved. What keeps a page safe to open is the rendering:
 ``render_markdown`` for the text and ``site_url`` for a card's button (``cms/partials/_cards.html``).
 """
 
@@ -47,6 +47,20 @@ def validate_accordions(items: object) -> None:
     ]
     if problems:
         raise ValidationError(problems)
+
+
+def validate_role_ids(role_ids: object) -> None:
+    """Refuse anything but a list of Discord role ids, which the Django admin takes as raw JSON.
+
+    Args:
+        role_ids: The stored list of role ids.
+
+    Raises:
+        ValidationError: If it is not a list, or an entry is not a string of digits.
+
+    """
+    if not isinstance(role_ids, list) or not all(isinstance(rid, str) and rid.isdecimal() for rid in role_ids):
+        raise ValidationError('Use a list of Discord role IDs in quotes, for example ["1234567890123456789"].')
 
 
 def _numbered_dicts(entries: object) -> list[tuple[int, dict]]:

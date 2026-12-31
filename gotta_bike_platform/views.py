@@ -9,6 +9,7 @@ from django.shortcuts import redirect, render
 from django.views.decorators.http import require_GET
 
 from apps.cms.models import Page
+from apps.cms.permissions import can_edit_page
 from gotta_bike_platform.url_utils import http_url
 
 # AI crawlers to block when ROBOTS_DISALLOW_AI is enabled
@@ -68,7 +69,9 @@ def home(request):
             page_id=page.id,
             is_authenticated=request.user.is_authenticated,
         )
-        return render(request, "cms/page_detail.html", {"page": page})
+        return render(
+            request, "cms/page_detail.html", {"page": page, "can_edit_page": can_edit_page(request.user, page)}
+        )
 
     return render(request, "index.html")
 

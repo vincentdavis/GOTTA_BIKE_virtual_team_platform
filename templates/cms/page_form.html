@@ -28,6 +28,10 @@
       </div>
       {% endif %}
 
+      {% if not can_manage %}
+      <p class="mb-2">You can change this page's title and content. A page admin sets its address, publishing, menu, access and editors.</p>
+      {% endif %}
+
       <form method="post" enctype="multipart/form-data" class="space-y-6">
         {% csrf_token %}
 
@@ -56,6 +60,7 @@
               {% endif %}
             </div>
 
+            {% if can_manage %}
             <!-- Slug -->
             <div class="form-control w-full">
               <label class="label" for="id_slug">
@@ -85,10 +90,11 @@
               </label>
               {% else %}
               <label class="label">
-                <span class="label-text-alt">Draft pages are only visible to admins</span>
+                <span class="label-text-alt whitespace-normal">Only page admins and this page's editors can see a draft</span>
               </label>
               {% endif %}
             </div>
+            {% endif %}
           </div>
         </div>
 
@@ -254,6 +260,7 @@
           </div>
         </div>
 
+        {% if can_manage %}
         <!-- Navigation Section -->
         <div class="bg-base-300 rounded-lg p-4">
           <h3 class="font-semibold text-lg mb-4">Navigation</h3>
@@ -349,16 +356,42 @@
           </div>
         </div>
 
+        <!-- Editors Section -->
+        <div class="bg-base-300 rounded-lg p-4" role="group" aria-labelledby="editors-heading" aria-describedby="editors-help">
+          <h3 id="editors-heading" class="font-semibold text-lg mb-2">Editors</h3>
+          <p id="editors-help" class="text-sm mb-3">Anyone with a Discord role you tick can change this page's title and content. Everything else, and deleting the page, stays with page admins, who can always edit it.</p>
+          {% if form.editor_role_ids.errors %}
+          <p class="text-error text-sm mb-2">{{ form.editor_role_ids.errors.0 }}</p>
+          {% endif %}
+          {% if form.editor_role_ids.field.choices %}
+          <label for="editor-role-search" class="sr-only">Search Discord roles</label>
+          <input type="search" id="editor-role-search" class="input input-bordered w-full mb-2" placeholder="Search Discord roles" autocomplete="off">
+          <p id="editor-role-summary" class="text-sm mb-2 break-words" role="status"></p>
+          <div id="editor-role-list" class="max-h-64 overflow-y-auto rounded-lg border border-base-content/20 bg-base-100 px-3 py-2">
+            {% for choice in form.editor_role_ids %}
+            <label class="editor-role flex cursor-pointer items-center gap-3 py-1.5" for="{{ choice.id_for_label }}">
+              {{ choice.tag }}
+              <span class="editor-role-name min-w-0 break-words">{{ choice.choice_label }}</span>
+            </label>
+            {% endfor %}
+            <p id="editor-role-none" class="py-1.5" hidden>No role matches your search.</p>
+          </div>
+          {% else %}
+          <p>There are no Discord roles to choose from yet. They appear here once the bot has synced them.</p>
+          {% endif %}
+        </div>
+        {% endif %}
+
         <!-- Form Actions -->
         <div class="flex flex-col sm:flex-row gap-3 justify-between items-center pt-4">
-          <a href="{% url 'cms:page_list' %}" class="link link-primary">
+          <a href="{% if can_manage %}{% url 'cms:page_list' %}{% else %}{{ page.get_absolute_url }}{% endif %}" class="link link-primary">
             <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 inline mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
             </svg>
-            Back to Pages
+            {% if can_manage %}Back to Pages{% else %}Back to the page{% endif %}
           </a>
           <div class="flex gap-3">
-            {% if is_edit %}
+            {% if is_edit and can_manage %}
             <a href="{% url 'cms:page_delete' page.pk %}" class="btn btn-outline btn-error">
               <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -801,9 +834,44 @@ const accordionEditor = {
   },
 };
 
+// Search the Discord roles, and name the ticked ones so they show without scrolling the list
+function initEditorRoles() {
+  const search = document.getElementById('editor-role-search');
+  if (!search) return;
+  const summary = document.getElementById('editor-role-summary');
+  const none = document.getElementById('editor-role-none');
+  const roles = [...document.querySelectorAll('.editor-role')].map(row => ({
+    row,
+    name: row.querySelector('.editor-role-name').textContent,
+    box: row.querySelector('input'),
+  }));
+
+  const summarise = () => {
+    const names = roles.filter(role => role.box.checked).map(role => role.name);
+    summary.textContent = names.length
+      ? `${names.length} chosen: ${names.join(', ')}`
+      : 'No roles chosen: only page admins can edit this page.';
+  };
+  const filter = () => {
+    const query = search.value.trim().toLowerCase();
+    roles.forEach(role => role.row.classList.toggle('hidden', !role.name.toLowerCase().includes(query)));
+    none.hidden = roles.some(role => !role.row.classList.contains('hidden'));
+  };
+
+  search.addEventListener('input', filter);
+  // Enter in a search box would otherwise save the page
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
+  roles.forEach(role => role.box.addEventListener('change', summarise));
+  summarise();
+  filter();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   cardEditor.init();
   accordionEditor.init();
+  initEditorRoles();
 });
 </script>
 {% endblock %}

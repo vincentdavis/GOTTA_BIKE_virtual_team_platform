@@ -76,8 +76,8 @@ class PageAdmin(admin.ModelAdmin):
         (
             "Access Control",
             {
-                "fields": ("require_login", "require_team_member"),
-                "description": "Control who can view this page.",
+                "fields": ("require_login", "require_team_member", "editor_role_ids"),
+                "description": "Control who can view this page, and which Discord roles can edit it.",
             },
         ),
         (

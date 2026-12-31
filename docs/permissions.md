@@ -107,6 +107,19 @@ captain-role holders for the relevant squad or event. These helpers live in `app
 When adding a new feature scoped to a single squad/event, prefer extending or copying these helpers rather than
 introducing a new global permission.
 
+## Page Editors (per-page)
+
+A page admin (`pages_admin`, `app_admin` or a superuser) can pick one or more Discord roles under **Editors** on a
+page's form. They are stored on `Page.editor_role_ids`, and the rules live in `apps/cms/permissions.py`:
+
+- `can_edit_page(user, page)`: page admins, and holders of any of the page's editor roles. They see an **Edit page**
+  button on the page, and can open it while it is a draft or limited to team members.
+- `can_manage_pages(user)`: page admins only. Creating and deleting pages, the page list, and each page's address,
+  status, navigation, access and editors.
+
+An editor's form (`PageContentForm`) has only the title, content, hero, cards and accordions, so a page setting posted
+by an editor is ignored.
+
 ## Manual Permission Overrides
 
 Set in Django admin User edit page under "Permissions" fieldset:

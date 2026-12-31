@@ -7,10 +7,11 @@ from django import forms
 from django.core.exceptions import ValidationError
 
 from apps.cms.models import Page
+from apps.team.models import DiscordRole
 
 
-class PageForm(forms.ModelForm):
-    """Form for creating and editing CMS pages."""
+class PageContentForm(forms.ModelForm):
+    """A page's title and content: all that someone with one of its editor roles can change."""
 
     class Meta:
         """Form metadata."""
@@ -18,8 +19,6 @@ class PageForm(forms.ModelForm):
         model = Page
         fields: ClassVar[list[str]] = [
             "title",
-            "slug",
-            "status",
             "content",
             "hero_enabled",
             "hero_image",
@@ -28,12 +27,6 @@ class PageForm(forms.ModelForm):
             "cards_above",
             "cards_below",
             "accordions",
-            "show_in_nav",
-            "nav_title",
-            "nav_order",
-            "nav_location",
-            "require_login",
-            "require_team_member",
         ]
         widgets: ClassVar[dict] = {
             "title": forms.TextInput(attrs={"class": "input input-bordered w-full", "placeholder": "Page Title"}),
@@ -128,3 +121,69 @@ class PageForm(forms.ModelForm):
             except json.JSONDecodeError as e:
                 raise ValidationError(f"Invalid JSON: {e}") from e
         return []
+
+
+class PageForm(PageContentForm):
+    """The whole page, for page admins: its content, and how it is published and who can edit it."""
+
+    editor_role_ids = forms.MultipleChoiceField(
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "checkbox checkbox-sm"}),
+        label="Editors",
+    )
+
+    class Meta(PageContentForm.Meta):
+        """Form metadata."""
+
+        fields: ClassVar[list[str]] = [
+            *PageContentForm.Meta.fields,
+            "slug",
+            "status",
+            "show_in_nav",
+            "nav_title",
+            "nav_order",
+            "nav_location",
+            "require_login",
+            "require_team_member",
+            "editor_role_ids",
+        ]
+
+    def __init__(self, *args, **kwargs) -> None:
+        """Offer the server's Discord roles as editors, the ones already chosen first."""
+        super().__init__(*args, **kwargs)
+        chosen = [str(rid) for rid in (self.instance.editor_role_ids or [])]
+        self.initial["editor_role_ids"] = chosen
+        self.fields["editor_role_ids"].choices = _editor_role_choices(chosen)
+
+
+def _editor_role_choices(chosen: list[str]) -> list[tuple[str, str]]:
+    """List the roles that can be made editors of a page.
+
+    Bot-managed roles and @everyone are left out. A role already chosen is always listed, even
+    one since deleted from Discord, so that saving the page never drops it unseen.
+
+    Args:
+        chosen: The role ids saved on the page.
+
+    Returns:
+        ``(role_id, name)`` pairs, chosen roles first and then by name.
+
+    """
+    names = {}
+    offered = []
+    for role in DiscordRole.objects.all():
+        names[role.role_id] = role.name
+        if not role.managed and role.name != "@everyone" and role.role_id not in chosen:
+            offered.append((role.role_id, role.name))
+    kept = [(rid, names.get(rid, f"Unknown role ({rid})")) for rid in chosen]
+    return sorted(kept, key=_by_name) + sorted(offered, key=_by_name)
+
+
+def _by_name(choice: tuple[str, str]) -> str:
+    """Sort key: the role's name, ignoring case.
+
+    Returns:
+        The name to compare.
+
+    """
+    return choice[1].casefold()

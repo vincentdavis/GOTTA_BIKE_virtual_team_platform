@@ -7,8 +7,9 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
-from apps.cms.forms import PageForm
+from apps.cms.forms import PageContentForm, PageForm
 from apps.cms.models import Page
+from apps.cms.permissions import can_edit_page, can_manage_pages
 
 
 def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
@@ -31,18 +32,19 @@ def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
         logfire.warning("CMS page not found", slug=slug)
         raise Http404("Page not found") from None
 
-    # Check if page is published (drafts only visible to admins)
-    if page.is_draft:
+    # Whoever may edit the page may see it, draft or not
+    can_edit = can_edit_page(request.user, page)
+
+    if page.is_draft and not can_edit:
         if not request.user.is_authenticated:
             logfire.debug("Draft page access denied - not authenticated", slug=slug)
             raise Http404("Page not found")
-        if not (request.user.is_superuser or getattr(request.user, "is_app_admin", False)):
-            logfire.debug(
-                "Draft page access denied - not admin",
-                slug=slug,
-                user_id=request.user.id,
-            )
-            raise Http404("Page not found")
+        logfire.debug(
+            "Draft page access denied - not an editor",
+            slug=slug,
+            user_id=request.user.id,
+        )
+        raise Http404("Page not found")
 
     # Check login requirement
     if page.require_login and not request.user.is_authenticated:
@@ -52,7 +54,7 @@ def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
         return redirect_to_login(request.get_full_path())
 
     # Check team member requirement
-    if page.require_team_member:
+    if page.require_team_member and not can_edit:
         if not request.user.is_authenticated:
             from django.contrib.auth.views import redirect_to_login
 
@@ -73,20 +75,7 @@ def page_detail(request: HttpRequest, slug: str) -> HttpResponse:
         user_id=request.user.id if request.user.is_authenticated else None,
     )
 
-    return render(request, "cms/page_detail.html", {"page": page})
-
-
-def _check_cms_admin(user) -> bool:
-    """Check if user has CMS admin permissions.
-
-    Args:
-        user: The user to check.
-
-    Returns:
-        True if user can manage CMS pages.
-
-    """
-    return user.is_superuser or getattr(user, "is_app_admin", False) or getattr(user, "is_pages_admin", False)
+    return render(request, "cms/page_detail.html", {"page": page, "can_edit_page": can_edit})
 
 
 @login_required
@@ -103,7 +92,7 @@ def page_list(request: HttpRequest) -> HttpResponse:
         PermissionDenied: If user lacks admin permissions.
 
     """
-    if not _check_cms_admin(request.user):
+    if not can_manage_pages(request.user):
         logfire.warning(
             "CMS page list access denied",
             user_id=request.user.id,
@@ -159,7 +148,7 @@ def page_create(request: HttpRequest) -> HttpResponse:
         PermissionDenied: If user lacks admin permissions.
 
     """
-    if not _check_cms_admin(request.user):
+    if not can_manage_pages(request.user):
         logfire.warning(
             "CMS page create access denied",
             user_id=request.user.id,
@@ -191,6 +180,7 @@ def page_create(request: HttpRequest) -> HttpResponse:
     context = {
         "form": form,
         "is_edit": False,
+        "can_manage": True,
     }
     return render(request, "cms/page_form.html", context)
 
@@ -198,6 +188,9 @@ def page_create(request: HttpRequest) -> HttpResponse:
 @login_required
 def page_edit(request: HttpRequest, pk: int) -> HttpResponse:
     """Edit an existing CMS page.
+
+    Page admins can change everything. Someone with one of the page's editor roles can change its
+    title and content only, so their form has no other fields to post.
 
     Args:
         request: The HTTP request.
@@ -207,21 +200,24 @@ def page_edit(request: HttpRequest, pk: int) -> HttpResponse:
         Rendered form or redirect on success.
 
     Raises:
-        PermissionDenied: If user lacks admin permissions.
+        PermissionDenied: If user is neither a page admin nor one of the page's editors.
 
     """
-    if not _check_cms_admin(request.user):
+    page = get_object_or_404(Page, pk=pk)
+
+    if not can_edit_page(request.user, page):
         logfire.warning(
             "CMS page edit access denied",
             user_id=request.user.id,
             page_id=pk,
         )
-        raise PermissionDenied("You don't have permission to edit pages.")
+        raise PermissionDenied("You don't have permission to edit this page.")
 
-    page = get_object_or_404(Page, pk=pk)
+    can_manage = can_manage_pages(request.user)
+    form_class = PageForm if can_manage else PageContentForm
 
     if request.method == "POST":
-        form = PageForm(request.POST, request.FILES, instance=page)
+        form = form_class(request.POST, request.FILES, instance=page)
         if form.is_valid():
             form.save()
             logfire.info(
@@ -229,9 +225,11 @@ def page_edit(request: HttpRequest, pk: int) -> HttpResponse:
                 page_id=page.id,
                 slug=page.slug,
                 user_id=request.user.id,
+                by_editor_role=not can_manage,
             )
             messages.success(request, f"Page '{page.title}' updated successfully.")
-            return redirect("cms:page_list")
+            # The page list is for page admins; an editor goes back to the page they came from.
+            return redirect("cms:page_list") if can_manage else redirect(page)
         logfire.warning(
             "CMS page edit form invalid",
             user_id=request.user.id,
@@ -239,12 +237,13 @@ def page_edit(request: HttpRequest, pk: int) -> HttpResponse:
             errors=form.errors.as_json(),
         )
     else:
-        form = PageForm(instance=page)
+        form = form_class(instance=page)
 
     context = {
         "form": form,
         "page": page,
         "is_edit": True,
+        "can_manage": can_manage,
     }
     return render(request, "cms/page_form.html", context)
 
@@ -264,7 +263,7 @@ def page_delete(request: HttpRequest, pk: int) -> HttpResponse:
         PermissionDenied: If user lacks admin permissions.
 
     """
-    if not _check_cms_admin(request.user):
+    if not can_manage_pages(request.user):
         logfire.warning(
             "CMS page delete access denied",
             user_id=request.user.id,

@@ -79,7 +79,7 @@ Read each app's `models.py` for full field lists. Bullets below capture purpose 
 - `magic_links` - Retired: nothing creates these any more. `/m/` only honours links sent before that, until they expire (5 min), so the app can be deleted. **Nothing may hand out a link that signs its holder in** — the bot sends ordinary addresses and the page's own login gates them
 - `user_api` - Per-user API keys with bearer auth (Django Ninja). `UserApiKey`: 30-day default expiry, hashed at rest, scoped to one user. `purge_expired_api_keys` scheduled task hard-deletes keys expired > 90 days. A key stops working when its owner leaves the Discord server (see Authentication)
 - `tickets` - **Internal only** (sidebar link intentionally disabled). Member-support / team-management ticket queue. Non-obvious: `Ticket.closed_at` is auto-managed by `save()` on status transitions to/from `closed`; `apps/tickets/services.py:create_member_left_ticket` fires when `date_left` is freshly stamped, by the guild-member sync or by the bot's leave report (`record_member_departure`, which skips it for a new row no account holds the id of); idempotent while a non-closed ticket exists for that `GuildMember`. Gated by `team_member_required`; no finer-grained permissions yet
-- `cms` - Dynamic CMS pages (`Page` model) with markdown body, draft/published workflow, sidebar/user-menu placement (`nav_location` = `main_nav` or `user_menu`), per-page `require_login` / `require_team_member`. Context processor exposes `cms_nav_pages` + `cms_user_menu_pages`
+- `cms` - Dynamic CMS pages (`Page` model) with markdown body, draft/published workflow, sidebar/user-menu placement (`nav_location` = `main_nav` or `user_menu`), per-page `require_login` / `require_team_member`. `Page.editor_role_ids` lists Discord roles whose holders can edit that one page's title and content (`apps/cms/permissions.py`); they get `PageContentForm`, so a new page setting belongs in `PageForm` only. Context processor exposes `cms_nav_pages` + `cms_user_menu_pages`
 
 #### Event Permission Gates (`apps/events/views.py`)
 
@@ -176,7 +176,7 @@ Permissions are granted via Discord roles configured in Constance. The system ch
 - `approve_verification` - Can approve/reject verification records
 - `performance_verification_team` - Performance verification team member; can view media on reviewed records, change status of any record, and delete any verification record
 - `data_connection` - Access to Google Sheets data exports
-- `pages_admin` - Can create and manage CMS pages
+- `pages_admin` - Can create and manage CMS pages; a page's editor roles let others edit just that page's title and content
 - `event_admin` - Create, edit, and manage events, squads, and signups
 - `assign_roles` - Manage Discord role setup and assign/unassign Discord roles on events; event Head Captain Role holders also get this ability per-event
 
