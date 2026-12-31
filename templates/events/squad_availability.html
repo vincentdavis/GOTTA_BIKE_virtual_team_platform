@@ -39,7 +39,17 @@
                 {{ grid.title }}
                 {% if grid.schedule_id %}<span class="badge badge-info badge-xs ml-1" title="Made by the posting schedule">Auto</span>{% endif %}
               </div></td>
-              <td class="text-sm" data-label="Dates">{{ grid.start_date|date:"M j" }} &mdash; {{ grid.end_date|date:"M j" }}</td>
+              <td class="text-sm" data-label="Dates">
+                {% if grid.is_series and series_when %}
+                {# The squad's own days and time. The grid's span is in UTC, a day out for an evening in the Americas. #}
+                <div>
+                  <span>{{ series_when.first|date:"M j" }} &mdash; {{ series_when.last|date:"M j" }}</span>
+                  <span class="block">{% if series_when.clock %}{{ series_when.clock }}{% if series_when.mine %} ({{ series_when.mine }}){% endif %}{% else %}Times vary, in {{ series_when.place }}{% endif %}</span>
+                </div>
+                {% else %}
+                {{ grid.start_date|date:"M j" }} &mdash; {{ grid.end_date|date:"M j" }}
+                {% endif %}
+              </td>
               <td class="text-sm" data-label="Responses">
                 <div class="flex items-center gap-1">
                   <span>{{ grid.response_count }}</span>

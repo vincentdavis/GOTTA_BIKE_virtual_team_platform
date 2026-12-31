@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from datetime import time
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
@@ -31,7 +30,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 from apps.accounts.decorators import team_member_required
 from apps.accounts.discord_service import send_discord_channel_message
 from apps.accounts.models import User
-from apps.events import rider_sort, rider_stats, series, squad_roles
+from apps.events import rider_sort, rider_stats, series, squad_roles, tz_utils
 from apps.events.availability_post import queue_refresh
 from apps.events.calendar_utils import race_calendar_urls
 from apps.events.context_processors import PENDING_AVAILABILITY_CACHE_PREFIX
@@ -326,6 +325,29 @@ def _renumber_courses(stage: SeriesStage) -> None:
         StageCourse.objects.bulk_update(changed, ["order"])
 
 
+def _start_timezone(request: HttpRequest, squad: Squad, sheet: AvailabilityGrid | None) -> str:
+    """Choose the timezone the stage times page opens in.
+
+    The sheet's own once it is saved. Before that the squad's, when it names a real zone:
+    squads mostly use that box as a region label ("EMEA", "New York"), which says nothing
+    about a clock. Then the captain's own.
+
+    Args:
+        request: The HTTP request, for the captain's profile.
+        squad: The squad.
+        sheet: The squad's series sheet, if any.
+
+    Returns:
+        An IANA name, or "" to make the captain choose. Never UTC as a guess: a captain who
+        missed it saved every stage hours out.
+
+    """
+    for name in (sheet.grid_timezone if sheet else "", squad.squad_timezone, getattr(request.user, "timezone", "")):
+        if name and series.zone(name).key == name:
+            return tz_utils.current_zone_name(name)
+    return ""
+
+
 def _sheet_initial(
     request: HttpRequest,
     squad: Squad,
@@ -333,11 +355,12 @@ def _sheet_initial(
     stages: list[SeriesStage],
     existing: dict[int, SheetStage],
 ) -> dict:
-    """Prefill the stage-times form from the sheet, another squad's, or a weekday and time.
+    """Prefill the stage-times form from the sheet or, with ``?copy_from=<squad pk>``, another squad's.
 
-    ``?copy_from=<squad pk>`` takes another squad's times (same moments, shown in this
-    form's timezone); ``?fill_day=<0-6>&fill_time=HH:MM`` puts every stage on that
-    weekday inside its window. Neither saves anything.
+    A copy takes the other squad's timezone along with its times, so 19:30 New York arrives
+    as that and not as the same moment on another clock. It saves nothing.
+
+    A stage with no time yet gets its date when its window is a single day.
 
     Args:
         request: The HTTP request, for its query string and the user's timezone.
@@ -350,12 +373,7 @@ def _sheet_initial(
         The form's initial data.
 
     """
-    tz_name = (
-        (sheet.grid_timezone if sheet else "") or squad.squad_timezone or getattr(request.user, "timezone", "") or "UTC"
-    )
-    if series.zone(tz_name).key != tz_name:
-        tz_name = "UTC"
-    tz = series.zone(tz_name)
+    tz_name = _start_timezone(request, squad, sheet)
     source = existing
 
     copy_from = request.GET.get("copy_from", "")
@@ -364,16 +382,23 @@ def _sheet_initial(
         other_sheet = series.series_sheet(other) if other else None
         if other_sheet:
             source = {ss.stage_id: ss for ss in other_sheet.sheet_stages.all()}
+            tz_name = series.zone(other_sheet.grid_timezone).key
             messages.info(request, f"Times copied from {other.name}. Nothing is saved until you press Save.")
         else:
             messages.warning(request, "That squad has no stage times to copy.")
+    if not tz_name and any(ss.starts_at for ss in source.values()):
+        tz_name = "UTC"  # saved times have to be shown on some clock
+    tz = series.zone(tz_name)
 
     initial: dict = {"timezone": tz_name, "notify_moved": True}
     # The squad's own course on each stage with options -- never copied from another squad,
     # which may race a different one.
     courses = series.squad_courses(stages, series.sheet_picks(existing))
+    own_tz = series.zone(sheet.grid_timezone if sheet else "")
     for stage in stages:
-        ss = source.get(stage.pk)
+        ss = existing.get(stage.pk)
+        if not _already_raced(stage, ss, own_tz):  # a copy can't change a race that ran
+            ss = source.get(stage.pk)
         if courses.get(stage.pk) is not None and len(series.stage_courses(stage)) > 1:
             initial[f"course_{stage.pk}"] = courses[stage.pk].pk
         initial[f"racing_{stage.pk}"] = ss.racing if ss else True
@@ -382,24 +407,29 @@ def _sheet_initial(
             local = ss.starts_at.astimezone(tz)
             initial[f"date_{stage.pk}"] = local.date()
             initial[f"time_{stage.pk}"] = local.time().replace(second=0, microsecond=0)
-
-    fill_day, fill_time = request.GET.get("fill_day", ""), request.GET.get("fill_time", "")
-    if fill_day.isdigit() and int(fill_day) < 7 and fill_time:
-        try:
-            clock = time.fromisoformat(fill_time)
-        except ValueError:
-            clock = None
-        if clock is not None:
-            for stage in stages:
-                initial[f"time_{stage.pk}"] = clock
-                day = series.window_weekday(stage, int(fill_day))
-                if day:
-                    initial[f"date_{stage.pk}"] = day
-            messages.info(
-                request,
-                "Each stage is filled with that day in its window. Nothing is saved until you press Save.",
-            )
+        elif stage.window_start and stage.window_start == stage.window_end:
+            initial[f"date_{stage.pk}"] = stage.window_start
     return initial
+
+
+def _already_raced(stage: SeriesStage, ss: SheetStage | None, tz: ZoneInfo) -> bool:
+    """Whether a stage's race has started, so setting every stage at once leaves it alone.
+
+    A past date outside the window is not a race that ran: it is last round's date, still on
+    the sheet after the admin moved the stages to the new round.
+
+    Args:
+        stage: The stage.
+        ss: The squad's saved time for it, if any.
+        tz: The sheet's timezone.
+
+    Returns:
+        True when the saved start has passed and was inside the stage's window.
+
+    """
+    if ss is None or not ss.is_open or ss.starts_at > timezone.now():
+        return False
+    return stage.in_window(ss.starts_at.astimezone(tz).date())
 
 
 @login_required
@@ -462,9 +492,12 @@ def series_sheet_view(request: HttpRequest, event_pk: int, squad_pk: int) -> Htt
                 if key.isdigit():
                     answered[int(key)] += 1
     rows = []
+    own_tz = series.zone(sheet.grid_timezone if sheet else "")
     for number, stage in enumerate(stages, 1):
         ss = existing.get(stage.pk)
         has_options = f"course_{stage.pk}" in form.fields
+        # The window's date for each weekday it holds, Monday 0, for the page's script.
+        days = {day: when.isoformat() for day in range(7) if (when := series.window_weekday(stage, day))}
         rows.append({
             "stage": stage,
             "number": number,
@@ -472,6 +505,9 @@ def series_sheet_view(request: HttpRequest, event_pk: int, squad_pk: int) -> Htt
             "route": "" if has_options else series.stage_summary(stage),
             "course": form[f"course_{stage.pk}"] if has_options else None,
             "window": series.window_label(stage),
+            "days": days,
+            "days_json": json.dumps(days),
+            "raced": _already_raced(stage, ss, own_tz),
             "racing": form[f"racing_{stage.pk}"],
             "date": form[f"date_{stage.pk}"],
             "time": form[f"time_{stage.pk}"],
@@ -487,6 +523,10 @@ def series_sheet_view(request: HttpRequest, event_pk: int, squad_pk: int) -> Htt
         .distinct()
         .order_by("name")
     )
+    my_tz = getattr(request.user, "timezone", "") or ""
+    if series.zone(my_tz).key != my_tz:
+        my_tz = ""
+    my_label, twelve_hour = tz_utils.own_zone_label(my_tz) if my_tz else ("", False)
     return render(
         request,
         "events/series_sheet.html",
@@ -497,7 +537,11 @@ def series_sheet_view(request: HttpRequest, event_pk: int, squad_pk: int) -> Htt
             "form": form,
             "rows": rows,
             "copy_sources": copy_sources,
+            # Only a window longer than a day leaves a day to choose.
+            "pick_day": any(len(row["days"]) > 1 for row in rows),
             "weekdays": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+            # Whose clock the small line under each start time shows.
+            "my_zone": {"tz": my_tz, "label": my_label, "twelve_hour": twelve_hour},
         },
     )
 
@@ -567,10 +611,20 @@ def _save_sheet(
     by_stage = {ss.stage_id: ss for ss in rows}
     reask = _riders_to_reask(sheet, by_stage, [stage for stage, _, _ in moves])
 
+    # Say the time back with its timezone, and on the captain's own clock: a sheet saved in the
+    # wrong timezone otherwise looks fine until a rider asks.
+    when = series.sheet_when(rows, cleaned["timezone"], getattr(request.user, "timezone", "") or "")
+    said = ""
+    if when and when["clock"]:
+        said = f" Races start at {when['clock']}{f' ({when["mine"]} for you)' if when['mine'] else ''}."
+    elif when:
+        said = f" Times are in {when['place']}{'' if when['place'] == 'UTC' else ' time'}."
     if created:
-        messages.success(request, "Stage times saved as a draft. Publish the sheet when you're ready to ask riders.")
+        messages.success(
+            request, f"Stage times saved as a draft.{said} Publish the sheet when you're ready to ask riders."
+        )
     else:
-        messages.success(request, "Stage times saved.")
+        messages.success(request, f"Stage times saved.{said}")
     outside = [
         f"Stage {numbers[stage.pk]} ({series.window_label(stage)})"
         for stage in stages

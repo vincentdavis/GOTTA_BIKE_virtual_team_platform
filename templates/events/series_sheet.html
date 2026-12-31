@@ -24,36 +24,9 @@
       </div>
 
       <p class="text-sm text-base-content/80 max-w-2xl">
-        Set when {{ squad.name }} races each stage. Riders see every time in their own timezone and answer
+        Set when {{ squad.name }} races. Riders see every time in their own timezone and answer
         Available, Maybe or No per stage. Moving a stage later asks the riders who answered it again.
       </p>
-
-      {# Prefill helpers: plain GET forms, so nothing is saved until Save below. #}
-      <div class="grid gap-4 sm:grid-cols-2">
-        <form method="get" class="flex flex-col gap-1 text-sm">
-          <span id="fill-label" class="font-medium">Fill every stage</span>
-          <div class="flex flex-wrap gap-2" role="group" aria-labelledby="fill-label">
-            <select name="fill_day" class="select select-sm flex-1 min-w-32" aria-label="Weekday">
-              {% for name in weekdays %}<option value="{{ forloop.counter0 }}">{{ name }}</option>{% endfor %}
-            </select>
-            <input type="time" name="fill_time" value="19:30" class="input input-sm w-32" aria-label="Start time" required>
-            <button type="submit" class="btn btn-sm">Fill</button>
-          </div>
-          <span class="text-xs text-base-content/70">Picks that day inside each stage's window.</span>
-        </form>
-        {% if copy_sources %}
-        <form method="get" class="flex flex-col gap-1 text-sm">
-          <span id="copy-label" class="font-medium">Copy times from a squad</span>
-          <div class="flex flex-wrap gap-2" role="group" aria-labelledby="copy-label">
-            <select name="copy_from" class="select select-sm flex-1 min-w-32" aria-label="Squad to copy from">
-              {% for other in copy_sources %}<option value="{{ other.pk }}">{{ other.name }}</option>{% endfor %}
-            </select>
-            <button type="submit" class="btn btn-sm">Copy</button>
-          </div>
-          <span class="text-xs text-base-content/70">For squads racing in the same time slot.</span>
-        </form>
-        {% endif %}
-      </div>
 
       <form method="post" class="flex flex-col gap-4" id="sheet-form">
         {% csrf_token %}
@@ -63,18 +36,53 @@
         </div>
         {% endif %}
 
-        <label class="flex flex-col gap-1 text-sm max-w-xs">
-          <span class="font-medium">Times are in</span>
-          {{ form.timezone }}
-        </label>
+        {# The day and the start time set the stages below, in the page, so nothing typed is lost #}
+        {# and the timezone stays as chosen. They are not saved themselves, so they have no name #}
+        {# and stay hidden without script; the timezone is the form's own. #}
+        <section class="rounded-box border border-base-300 bg-base-100 p-4" aria-labelledby="squad-time-heading">
+          <h3 id="squad-time-heading" class="font-semibold">When does your squad race?</h3>
+          <div class="mt-3 flex flex-wrap items-start gap-x-4 gap-y-3">
+            {% if pick_day %}
+            <label class="hidden flex-col gap-1 text-sm" data-set-all>
+              <span>Race day</span>
+              <select id="squad-day" class="select select-sm w-40">
+                <option value="">Choose a day</option>
+                {% for name in weekdays %}<option value="{{ forloop.counter0 }}">{{ name }}</option>{% endfor %}
+              </select>
+            </label>
+            {% endif %}
+            <div class="hidden flex-col gap-1 text-sm" data-set-all>
+              <label class="flex flex-col gap-1" for="squad-time">Start time</label>
+              <input type="time" id="squad-time" class="input input-sm w-32" aria-describedby="squad-own-time">
+              <p id="squad-own-time" class="min-h-5"{% if my_zone.tz %} aria-live="polite"{% endif %}>
+                {% if not my_zone.tz %}<a href="{% url 'accounts:profile_edit' %}" target="_blank" rel="noopener" class="link">Set your timezone<span class="sr-only"> (opens in a new tab)</span></a> to see your own time here{% endif %}
+              </p>
+            </div>
+            <div class="flex min-w-0 flex-1 basis-56 max-w-xs flex-col gap-1 text-sm">
+              <label for="{{ form.timezone.id_for_label }}">Timezone</label>
+              {{ form.timezone }}
+              {% for error in form.timezone.errors %}<p class="rounded px-2 py-1 text-xs bg-error text-error-content">{{ error }}</p>{% endfor %}
+              <p id="timezone-help" class="text-xs text-base-content/80">Changing this keeps the clock times below as they are.</p>
+            </div>
+          </div>
+        </section>
+
+        {# Last round's dates stay on a sheet when the stages move to a new round. #}
+        <div class="alert alert-warning hidden" id="outside-window">
+          <span id="outside-window-text"></span>
+          <button type="button" class="btn btn-sm btn-neutral" id="use-window">Use the window dates</button>
+        </div>
+        <p class="sr-only" aria-live="polite" id="sheet-announcer"></p>
 
         {% for row in rows %}
-        <fieldset class="rounded-box border border-base-300 bg-base-100 p-4 flex flex-wrap items-start gap-x-6 gap-y-3" data-stage-row>
+        <fieldset class="rounded-box border border-base-300 bg-base-100 p-4 flex flex-wrap items-start gap-x-6 gap-y-3"
+                  data-stage-row data-days="{{ row.days_json }}" data-from="{{ row.stage.window_start|date:'Y-m-d' }}" data-to="{{ row.stage.window_end|date:'Y-m-d' }}"{% if row.raced %} data-raced{% endif %}>
           <legend class="sr-only">Stage {{ row.number }}: {{ row.stage.name }}</legend>
           <div class="min-w-0 flex-1 basis-64">
             <div class="flex flex-wrap items-center gap-2">
               <span class="badge badge-neutral badge-sm">Stage {{ row.number }}</span>
               <span class="font-semibold">{{ row.stage.name }}</span>
+              <span class="badge badge-ghost badge-sm hidden" data-different>Different time</span>
             </div>
             <p class="mt-1 text-sm text-base-content/80">
               {{ row.stage.get_stage_type_display }}{% if row.route %} &middot; {{ row.route }}{% endif %}{% if row.window %} &middot; Window {{ row.window }}{% endif %}
@@ -95,31 +103,37 @@
             </fieldset>
             {% for error in row.course.errors %}<p class="mt-1 rounded px-2 py-1 text-xs bg-error text-error-content">{{ error }}</p>{% endfor %}
             {% endif %}
-            {% if row.answered or row.race %}
+            {% if row.answered or row.race or row.raced %}
             <div class="mt-2 flex flex-wrap gap-1">
+              {% if row.raced %}<span class="badge badge-ghost badge-sm h-auto">Already started, keeps its own time</span>{% endif %}
               {% if row.answered %}<span class="badge badge-outline badge-sm">{{ row.answered }} answered</span>{% endif %}
               {% if row.race %}<span class="badge badge-info badge-sm">Race scheduled{% if row.race.thread_link %}, with a Discord thread{% endif %}</span>{% endif %}
             </div>
             {% endif %}
           </div>
-          <label class="flex items-center gap-2 cursor-pointer text-sm pt-1">
-            {{ row.racing }}
-            <span>Racing this stage</span>
-          </label>
-          <div class="flex flex-wrap items-end gap-3" data-when>
-            <label class="flex flex-col gap-1 text-xs">
-              <span>Date</span>
-              {{ row.date }}
+          <div class="flex min-w-0 flex-col gap-3">
+            <label class="flex items-center gap-2 cursor-pointer text-sm">
+              {{ row.racing }}
+              <span>Racing this stage</span>
             </label>
-            <label class="flex flex-col gap-1 text-xs">
-              <span>Start time</span>
-              {{ row.time }}
+            <div class="flex flex-wrap items-start gap-3" data-when>
+              <div class="flex flex-col gap-1 text-xs">
+                <label for="{{ row.date.id_for_label }}">Date</label>
+                {{ row.date }}
+                <p class="hidden max-w-40 rounded bg-warning px-2 py-1 text-warning-content" data-outside>Outside its window</p>
+              </div>
+              <div class="flex flex-col gap-1 text-xs">
+                <label for="{{ row.time.id_for_label }}">Start time</label>
+                <div class="flex items-center gap-2">{{ row.time }}<span class="text-sm text-base-content/80" data-place></span></div>
+                {# The same moment on the captain's own clock, written by the script. #}
+                <p id="own-time-{{ row.stage.pk }}" class="text-sm min-h-5" data-own></p>
+              </div>
+            </div>
+            <label class="flex flex-col gap-1 text-xs" data-reason>
+              <span>Reason riders see (optional)</span>
+              {{ row.reason }}
             </label>
           </div>
-          <label class="flex flex-col gap-1 text-xs" data-reason>
-            <span>Reason riders see (optional)</span>
-            {{ row.reason }}
-          </label>
           {% if row.date.errors or row.time.errors or row.reason.errors %}
           <div class="basis-full flex flex-col gap-1">
             {% for error in row.date.errors %}<p class="rounded px-2 py-1 text-xs bg-error text-error-content">{{ error }}</p>{% endfor %}
@@ -142,27 +156,188 @@
           <a href="{% url 'events:squad_availability' event.pk squad.pk %}" class="btn btn-ghost">Cancel</a>
         </div>
       </form>
+
+      {% if copy_sources %}
+      {# A plain GET form, so nothing is saved until Save. Tucked away: most squads set their own. #}
+      <details class="text-sm">
+        <summary class="cursor-pointer py-1">More options</summary>
+        <form method="get" class="mt-2 flex flex-col gap-1">
+          <label for="copy-from">Start from another squad's times</label>
+          <div class="flex flex-wrap gap-2">
+            <select name="copy_from" id="copy-from" class="select select-sm w-64 max-w-full" aria-describedby="copy-help" required>
+              <option value="">Choose a squad</option>
+              {% for other in copy_sources %}<option value="{{ other.pk }}">{{ other.name }}</option>{% endfor %}
+            </select>
+            <button type="submit" class="btn btn-sm">Copy times</button>
+          </div>
+          <span id="copy-help" class="text-xs text-base-content/80">Replaces the times and timezone above. Nothing is saved until you press Save.</span>
+        </form>
+      </details>
+      {% endif %}
     </div>
   </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
+{{ my_zone|json_script:"my-zone" }}
 <script>
 (function () {
-  // A stage the squad sits out needs no date or time, only an optional reason. Without
-  // script both stay visible and the server sorts it out.
-  document.querySelectorAll('[data-stage-row]').forEach(function (row) {
-    var toggle = row.querySelector('[data-racing]');
-    var when = row.querySelector('[data-when]');
-    var reason = row.querySelector('[data-reason]');
-    function apply() {
-      when.classList.toggle('hidden', !toggle.checked);
-      reason.classList.toggle('hidden', toggle.checked);
+  var form = document.getElementById('sheet-form');
+  var zone = form.querySelector('[name="timezone"]');
+  var squadTime = document.getElementById('squad-time');
+  var squadDay = document.getElementById('squad-day');
+  var squadOwn = document.getElementById('squad-own-time');
+  var banner = document.getElementById('outside-window');
+  var mine = JSON.parse(document.getElementById('my-zone').textContent);
+
+  // --- Clocks. Browsers can write a moment in a zone but not read one, so reading works out
+  // the zone's offset from how it writes a guess, twice for a guess across a clock change.
+  function wall(moment, tz) {
+    var out = {};
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(moment).forEach(function (part) { out[part.type] = part.value; });
+    return { date: out.year + '-' + out.month + '-' + out.day, time: out.hour + ':' + out.minute };
+  }
+  function moment(date, time, tz) {
+    var want = Date.parse(date + 'T' + time + ':00Z');
+    if (!date || !time || !tz || isNaN(want)) return null;
+    var guess = want;
+    for (var i = 0; i < 2; i++) {
+      var shown = wall(new Date(guess), tz);
+      guess += want - Date.parse(shown.date + 'T' + shown.time + ':00Z');
     }
-    toggle.addEventListener('change', apply);
-    apply();
+    return new Date(guess);
+  }
+  function weekday(date) { return (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7; }
+
+  // A time as the captain's own clock shows it, or null when that says the same.
+  function ownTime(date, time) {
+    var at = mine.tz && moment(date, time, zone.value);
+    if (!at) return null;
+    var here = wall(at, mine.tz);
+    if (here.date === date && here.time === time.slice(0, 5)) return null;
+    var clock = here.time;
+    if (mine.twelve_hour) {
+      var hour = parseInt(clock, 10);
+      clock = (hour % 12 || 12) + clock.slice(2) + (hour < 12 ? 'am' : 'pm');
+    }
+    var other = here.date === date ? '' : new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short'
+    }).format(new Date(here.date + 'T00:00:00Z')).replace(',', '');
+    return {
+      clock: clock + ' ' + mine.label,
+      date: other && ', ' + other,
+      day: other && (here.date > date ? ', next day' : ', day before')
+    };
+  }
+
+  // --- The stages.
+  var rows = Array.prototype.map.call(document.querySelectorAll('[data-stage-row]'), function (el) {
+    var row = {
+      el: el,
+      date: el.querySelector('[type="date"]'),
+      time: el.querySelector('[type="time"]'),
+      toggle: el.querySelector('[data-racing]'),
+      days: JSON.parse(el.dataset.days || '{}'),
+      from: el.dataset.from,
+      to: el.dataset.to,
+      raced: 'raced' in el.dataset
+    };
+    row.outside = function () {
+      var day = row.date.value;
+      return !!(row.toggle.checked && day && ((row.from && day < row.from) || (row.to && day > row.to)));
+    };
+    // Where the window would put this stage: its own weekday if the window has one.
+    row.windowDate = function () { return row.days[weekday(row.date.value)] || row.from || ''; };
+    return row;
   });
+  var ahead = rows.filter(function (row) { return !row.raced; });
+
+  function show(el, on) { el.classList.toggle('hidden', !on); }
+  function draw() {
+    var place = zone.value ? zone.value.split('/').pop().replace(/_/g, ' ') : '';
+    var owns = [];
+    rows.forEach(function (row) {
+      var own = ownTime(row.date.value, row.time.value);
+      row.el.querySelector('[data-own]').textContent = own ? own.clock + own.date : '';
+      row.el.querySelector('[data-place]').textContent = place;
+      show(row.el.querySelector('[data-different]'), !row.raced && row.toggle.checked && !row.follows && squadTime.value);
+      show(row.el.querySelector('[data-outside]'), row.outside());
+      show(row.el.querySelector('[data-when]'), row.toggle.checked);
+      show(row.el.querySelector('[data-reason]'), !row.toggle.checked);
+      if (!row.raced && row.follows && row.toggle.checked && row.date.value) owns.push(own ? own.clock + own.day : '');
+    });
+    if (mine.tz) {
+      // Only when every stage that follows this time agrees; a clock change can split them.
+      var said = owns.length && owns.every(function (own) { return own === owns[0]; }) ? owns[0] : '';
+      if (squadOwn.textContent.trim() !== said) squadOwn.textContent = said;
+    }
+    var out = ahead.filter(function (row) { return row.outside() && row.windowDate(); });
+    document.getElementById('outside-window-text').textContent = out.length === 1
+      ? '1 stage is dated outside its window.' : out.length + ' stages are dated outside their windows.';
+    show(banner, out.length);
+  }
+
+  // --- The squad's one time. A stage follows it until it is given a time of its own.
+  var counts = {};
+  ahead.forEach(function (row) {
+    if (row.toggle.checked && row.time.value) counts[row.time.value] = (counts[row.time.value] || 0) + 1;
+  });
+  squadTime.value = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a]; })[0] || '';
+  function setFollows(row) { row.follows = !row.time.value || row.time.value === squadTime.value; }
+  rows.forEach(function (row) {
+    setFollows(row);
+    row.time.addEventListener('input', function () { setFollows(row); draw(); });
+    row.date.addEventListener('input', draw);
+    row.toggle.addEventListener('change', draw);
+  });
+  squadTime.addEventListener('input', function () {
+    if (squadTime.value) {
+      ahead.forEach(function (row) { if (row.follows) row.time.value = squadTime.value; });
+    }
+    draw();
+  });
+
+  if (squadDay) {
+    var held = ahead.filter(function (row) { return row.date.value; }).map(function (row) { return weekday(row.date.value); });
+    if (held.length && held.every(function (day) { return day === held[0]; })) squadDay.value = String(held[0]);
+    squadDay.addEventListener('change', function () {
+      ahead.forEach(function (row) { if (row.days[squadDay.value]) row.date.value = row.days[squadDay.value]; });
+      draw();
+    });
+  }
+
+  // A new timezone re-reads the clock times of the stages still to come. One already raced
+  // happened when it happened, so its boxes are rewritten to say the same moment.
+  var zoneWas = zone.value;
+  zone.addEventListener('change', function () {
+    rows.forEach(function (row) {
+      var at = row.raced && zone.value && moment(row.date.value, row.time.value, zoneWas);
+      if (!at) return;
+      var there = wall(at, zone.value);
+      row.date.value = there.date;
+      row.time.value = there.time;
+    });
+    if (zone.value) zoneWas = zone.value;
+    draw();
+  });
+
+  document.getElementById('use-window').addEventListener('click', function () {
+    var moved = ahead.filter(function (row) { return row.outside() && row.windowDate(); });
+    moved.forEach(function (row) { row.date.value = row.windowDate(); });
+    draw();
+    document.getElementById('sheet-announcer').textContent = moved.length === 1
+      ? '1 stage moved into its window.' : moved.length + ' stages moved into their windows.';
+    if (moved.length) moved[0].date.focus();
+  });
+
+  document.querySelectorAll('[data-set-all]').forEach(function (el) {
+    el.classList.remove('hidden');
+    el.classList.add('flex');
+  });
+  draw();
 })();
 </script>
 {% endblock %}

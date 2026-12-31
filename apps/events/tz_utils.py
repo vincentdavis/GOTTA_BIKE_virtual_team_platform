@@ -4,7 +4,7 @@ All grid data is stored as UTC. These functions convert between a local
 timezone and UTC for display and persistence.
 """
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 
@@ -321,3 +321,103 @@ TIMEZONE_CHOICES: list[tuple[str, str]] = [
     ("America/Argentina/Buenos_Aires", "America / Buenos Aires"),
     ("Africa/Johannesburg", "Africa / Johannesburg"),
 ]
+
+#: Old names a profile can still hold for a zone the builder lists under its current one.
+ZONE_ALIASES = {
+    "US/Eastern": "America/New_York",
+    "US/Central": "America/Chicago",
+    "US/Mountain": "America/Denver",
+    "US/Pacific": "America/Los_Angeles",
+    "US/Alaska": "America/Anchorage",
+    "US/Hawaii": "Pacific/Honolulu",
+    "Canada/Atlantic": "America/Halifax",
+    "Canada/Eastern": "America/Toronto",
+    "Canada/Central": "America/Winnipeg",
+    "Canada/Mountain": "America/Edmonton",
+    "Canada/Pacific": "America/Vancouver",
+}
+
+#: How people in North America name their own time. These zones also read am/pm; everywhere
+#: else gets its city and the 24-hour clock.
+NORTH_AMERICAN_NAMES = {
+    "America/Halifax": "atlantic",
+    "America/New_York": "eastern",
+    "America/Toronto": "eastern",
+    "America/Detroit": "eastern",
+    "America/Chicago": "central",
+    "America/Winnipeg": "central",
+    "America/Denver": "mtn",
+    "America/Edmonton": "mtn",
+    "America/Boise": "mtn",
+    "America/Phoenix": "Arizona",
+    "US/Arizona": "Arizona",
+    "America/Los_Angeles": "pacific",
+    "America/Vancouver": "pacific",
+    "America/Anchorage": "Alaska",
+    "Pacific/Honolulu": "Hawaii",
+}
+
+
+def current_zone_name(name: str) -> str:
+    """Give the name the builder's list uses for a zone.
+
+    Args:
+        name: An IANA timezone name.
+
+    Returns:
+        The current name of an old US or Canada one, or the name as it was.
+
+    """
+    return ZONE_ALIASES.get(name, name)
+
+
+def place_name(name: str) -> str:
+    """Write a zone the way a sentence needs it: "New York", "London", "UTC".
+
+    Args:
+        name: An IANA timezone name.
+
+    Returns:
+        The zone's city.
+
+    """
+    return current_zone_name(name).rsplit("/", 1)[-1].replace("_", " ")
+
+
+def own_zone_label(name: str) -> tuple[str, bool]:
+    """Name a viewer's own timezone beside a time, and say which clock they read.
+
+    Args:
+        name: An IANA timezone name.
+
+    Returns:
+        ``(label, twelve_hour)``: ``("mtn", True)`` for Denver, ``("London", False)`` for London.
+
+    """
+    label = NORTH_AMERICAN_NAMES.get(current_zone_name(name))
+    return (label, True) if label else (place_name(name), False)
+
+
+def own_time(starts_at: datetime, sheet_tz: tzinfo, my_tz: ZoneInfo) -> str:
+    """Write a start time as the viewer's own clock shows it: "5:30pm mtn".
+
+    The stage times page's script writes the same clock while a captain types, with the date
+    in place of "next day".
+
+    Args:
+        starts_at: An aware datetime.
+        sheet_tz: The zone the time is written in beside this.
+        my_tz: The viewer's own zone.
+
+    Returns:
+        The label, with ", next day" or ", day before" when the viewer's date differs. Blank
+        when both zones show the same clock, as it would only repeat the time.
+
+    """
+    there, here = starts_at.astimezone(sheet_tz), starts_at.astimezone(my_tz)
+    if there.replace(tzinfo=None) == here.replace(tzinfo=None):
+        return ""
+    label, twelve_hour = own_zone_label(my_tz.key)
+    clock = f"{here.hour % 12 or 12}:{here:%M}{'am' if here.hour < 12 else 'pm'}" if twelve_hour else f"{here:%H:%M}"
+    day = "" if here.date() == there.date() else ", next day" if here.date() > there.date() else ", day before"
+    return f"{clock} {label}{day}"

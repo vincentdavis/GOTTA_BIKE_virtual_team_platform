@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from django.utils import timezone
 
+from apps.events import tz_utils
 from apps.events.models import AvailabilityGrid, AvailabilityResponse, AvailabilitySlotSelection
 
 if TYPE_CHECKING:
@@ -222,7 +223,7 @@ def sheet_picks(sheet_stages: dict[int, SheetStage]) -> dict[int, int | None]:
 
 
 def window_label(stage: SeriesStage) -> str:
-    """Write a stage's window for a captain, such as "10-16 Nov" (with an en dash).
+    """Write a stage's window for a captain, such as "10-16 Nov" (with an en dash) or "Tue 12 Jan".
 
     Args:
         stage: The stage.
@@ -233,6 +234,8 @@ def window_label(stage: SeriesStage) -> str:
     """
     start, end = stage.window_start, stage.window_end
     if start and end:
+        if start == end:
+            return f"{start:%a} {start.day} {start:%b}"
         if (start.year, start.month) == (end.year, end.month):
             return f"{start.day}\u2013{end.day} {end:%b}"
         return f"{start.day} {start:%b} \u2013 {end.day} {end:%b}"
@@ -245,8 +248,6 @@ def window_label(stage: SeriesStage) -> str:
 
 def window_weekday(stage: SeriesStage, weekday: int) -> date | None:
     """Find the first day in a stage's window falling on a weekday.
-
-    Lets a captain fill "every stage on Tuesdays" in one go.
 
     Args:
         stage: The stage.
@@ -350,6 +351,44 @@ def sync_sheet_span(grid: AvailabilityGrid, sheet_stages: Iterable[SheetStage]) 
         grid.start_date = grid.end_date = timezone.now().date()
         grid.start_time = grid.end_time = "00:00"
     grid.slot_duration = SERIES_SLOT_MINUTES
+
+
+def sheet_when(sheet_stages: Iterable[SheetStage], tz_name: str, my_tz_name: str = "") -> dict | None:
+    """Say when a squad races, for its captain to check: which days, what time and whose clock.
+
+    The time comes from the stages still to start, so moving to a new time mid-season is not
+    read as "varies" because of the stages already raced.
+
+    Args:
+        sheet_stages: The sheet's stages.
+        tz_name: The sheet's timezone.
+        my_tz_name: The viewer's own timezone, or blank.
+
+    Returns:
+        ``first`` and ``last`` race days and ``place`` (the sheet's city), then ``clock``
+        ("19:30 New York time"; blank when the stages differ) and ``mine`` ("5:30pm mtn";
+        blank when it varies, says the same or the viewer has no timezone). None while the
+        squad has no timed stage.
+
+    """
+    tz = zone(tz_name)
+    starts = sorted(ss.starts_at for ss in sheet_stages if ss.is_open)
+    if not starts:
+        return None
+    now = timezone.now()
+    ahead = [start for start in starts if start > now] or starts
+    place = tz_utils.place_name(tz.key)
+    clocks = {f"{start.astimezone(tz):%H:%M}" for start in ahead}
+    mine: set[str] = set()
+    if len(clocks) == 1 and my_tz_name and zone(my_tz_name).key == my_tz_name:
+        mine = {tz_utils.own_time(start, tz, zone(my_tz_name)) for start in ahead}
+    return {
+        "first": starts[0].astimezone(tz).date(),
+        "last": starts[-1].astimezone(tz).date(),
+        "place": place,
+        "clock": f"{clocks.pop()} {place}{'' if place == 'UTC' else ' time'}" if len(clocks) == 1 else "",
+        "mine": mine.pop() if len(mine) == 1 else "",
+    }
 
 
 @dataclass

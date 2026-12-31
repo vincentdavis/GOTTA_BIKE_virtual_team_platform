@@ -1990,7 +1990,8 @@ class SheetTimesForm(forms.Form):
 
     timezone = forms.ChoiceField(
         choices=TIMEZONE_CHOICES,
-        widget=forms.Select(attrs={"class": "select select-sm w-full"}),
+        widget=forms.Select(attrs={"class": "select select-sm w-full", "aria-describedby": "timezone-help"}),
+        error_messages={"required": "Choose the timezone these times are in."},
     )
     notify_moved = forms.BooleanField(
         required=False,
@@ -2013,7 +2014,10 @@ class SheetTimesForm(forms.Form):
         # A squad timezone outside the short list is still offered, so the form can save.
         current = self.data.get("timezone") if self.is_bound else self.initial.get("timezone")
         if current and current not in dict(TIMEZONE_CHOICES) and series.zone(current).key == current:
-            self.fields["timezone"].choices = [*TIMEZONE_CHOICES, (current, current)]
+            self.fields["timezone"].choices = [*TIMEZONE_CHOICES, (current, current.replace("_", " "))]
+        elif not current:
+            # No timezone to go by: ask, rather than let the list's first (UTC) pass for one.
+            self.fields["timezone"].choices = [("", "Choose a timezone..."), *TIMEZONE_CHOICES]
         for stage in stages:
             self.fields[f"racing_{stage.pk}"] = forms.BooleanField(
                 required=False,
@@ -2025,7 +2029,15 @@ class SheetTimesForm(forms.Form):
             )
             self.fields[f"time_{stage.pk}"] = forms.TimeField(
                 required=False,
-                widget=forms.TimeInput(attrs={"class": "input input-sm w-32", "type": "time"}, format="%H:%M"),
+                widget=forms.TimeInput(
+                    attrs={
+                        "class": "input input-sm w-32",
+                        "type": "time",
+                        # The page writes the captain's own clock under the box.
+                        "aria-describedby": f"own-time-{stage.pk}",
+                    },
+                    format="%H:%M",
+                ),
             )
             self.fields[f"reason_{stage.pk}"] = forms.CharField(
                 required=False,

@@ -4045,6 +4045,8 @@ def squad_availability_view(request: HttpRequest, event_pk: int, squad_pk: int) 
         .order_by("squad__name", "name")
     )
 
+    # A race series has one sheet of stage times per squad instead of grids.
+    series_sheet = next((grid for grid in availability_grids if grid.is_series), None)
     return render(
         request,
         "events/squad_availability.html",
@@ -4058,8 +4060,12 @@ def squad_availability_view(request: HttpRequest, event_pk: int, squad_pk: int) 
             ],
             "availability_templates": availability_templates,
             "shared_templates": shared_templates,
-            # A race series has one sheet of stage times per squad instead of grids.
-            "series_sheet": next((grid for grid in availability_grids if grid.is_series), None),
+            "series_sheet": series_sheet,
+            "series_when": series.sheet_when(
+                series_sheet.sheet_stages.all(), series_sheet.grid_timezone, getattr(request.user, "timezone", "") or ""
+            )
+            if series_sheet
+            else None,
             # The squad's weekly posting schedule, if it has one (apps.events.schedule_views).
             "schedule_status": availability_schedules.status(
                 AvailabilitySchedule.objects.filter(squad=squad).first(), timezone.now()
