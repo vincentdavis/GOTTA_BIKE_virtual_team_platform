@@ -2282,16 +2282,16 @@ def test_parse_custom_answers_validates_and_merges() -> None:
     )
     q_bool = SignupQuestion.objects.create(event=event, label="B", question_type="boolean", required=True, order=2)
 
-    # Required text missing -> error, nothing stored.
-    _, err = parse_custom_answers(event, QueryDict(mutable=True))
-    assert err
+    # Every required question without an answer is reported, not just the first.
+    _, missing = parse_custom_answers(event, QueryDict(mutable=True))
+    assert missing == [q_text, q_bool]
 
     post = QueryDict(mutable=True)
     post[f"custom_q_{q_text.pk}"] = "hello"
     post.setlist(f"custom_q_{q_multi.pk}", ["A", "A", "Z", "B"])  # dup + invalid + valid
     post[f"custom_q_{q_bool.pk}"] = "1"
-    answers, err = parse_custom_answers(event, post)
-    assert err is None
+    answers, missing = parse_custom_answers(event, post)
+    assert missing == []
     assert answers[str(q_text.pk)] == "hello"
     assert answers[str(q_multi.pk)] == ["A", "B"]  # deduped, invalid "Z" dropped
     assert answers[str(q_bool.pk)] is True
@@ -2300,8 +2300,8 @@ def test_parse_custom_answers_validates_and_merges() -> None:
     post2 = QueryDict(mutable=True)
     post2[f"custom_q_{q_text.pk}"] = "updated"
     post2[f"custom_q_{q_bool.pk}"] = "1"
-    merged, err = parse_custom_answers(event, post2, existing={"999": "ghost", str(q_text.pk): "old"})
-    assert err is None
+    merged, missing = parse_custom_answers(event, post2, existing={"999": "ghost", str(q_text.pk): "old"})
+    assert missing == []
     assert merged["999"] == "ghost"
     assert merged[str(q_text.pk)] == "updated"
 

@@ -1,0 +1,89 @@
+{% comment %}
+  Behaviour for events/_signup_form.html. The form replaces itself when it is refused, so
+  everything here listens on the document. Include once on a page with the signup dialog.
+{% endcomment %}
+<script>
+  (function () {
+    function formOf(event) {
+      var target = event.target;
+      return target && target.closest ? target.closest('[data-signup-form]') : null;
+    }
+
+    function answered(field) {
+      return Array.prototype.some.call(field.querySelectorAll('input, select, textarea'), function (control) {
+        return control.type === 'checkbox' ? control.checked : control.value.trim() !== '';
+      });
+    }
+
+    // Refused: the form came back with its problems marked. Start at the list of them, which is
+    // above wherever the button was pressed.
+    document.addEventListener('htmx:afterSettle', function (event) {
+      var form = formOf(event);
+      var summary = form && form.querySelector('[data-signup-summary]');
+      if (summary) summary.focus();
+    });
+
+    // A mark goes as soon as its question has an answer.
+    document.addEventListener('input', function (event) {
+      var form = formOf(event);
+      var field = form && event.target.closest('[data-signup-field][data-problem]');
+      if (!field || !answered(field)) return;
+
+      // The list shortens above the rider, so keep what they are using where it was. Browsers
+      // that do this themselves are told not to, or it would be done twice.
+      var box = form.closest('.modal-box');
+      var top = event.target.getBoundingClientRect().top;
+      box.style.overflowAnchor = 'none';
+
+      field.removeAttribute('data-problem');
+      field.querySelector('[data-signup-problem]').remove();
+      [field].concat(Array.prototype.slice.call(field.querySelectorAll('[aria-invalid]'))).forEach(function (el) {
+        el.removeAttribute('aria-invalid');
+        el.removeAttribute('aria-describedby');
+      });
+      var jump = form.querySelector('[data-signup-jump="' + field.id + '"]');
+      if (jump) jump.closest('li').remove();
+
+      var left = form.querySelectorAll('[data-signup-jump]').length;
+      var words = left + (left === 1 ? ' answer' : ' answers') + ' still needed';
+      if (left) form.querySelector('[data-signup-count]').textContent = words;
+      else form.querySelector('[data-signup-summary]').remove();
+      form.querySelector('[data-signup-status]').textContent = left ? words : 'Nothing missing now';
+
+      box.scrollTop += event.target.getBoundingClientRect().top - top;
+    });
+
+    // From the list to the question itself: its first control, with the question in view.
+    document.addEventListener('click', function (event) {
+      var jump = event.target.closest && event.target.closest('[data-signup-jump]');
+      var field = jump && document.getElementById(jump.dataset.signupJump);
+      if (!field) return;
+      event.preventDefault();
+      field.querySelector('input, select, textarea').focus({ preventScroll: true });
+      field.scrollIntoView({ block: 'start' });
+    });
+
+    // The request itself failed, or was answered with some other page (signed out, and sent to
+    // the login page): leave the form as it is and say so.
+    function failed(event) {
+      var form = formOf(event);
+      var notice = form && form.querySelector('[data-signup-failed]');
+      if (!notice) return;
+      notice.hidden = false;
+      notice.focus();
+    }
+    document.addEventListener('htmx:responseError', failed);
+    document.addEventListener('htmx:sendError', failed);
+    document.addEventListener('htmx:timeout', failed);
+    document.addEventListener('htmx:beforeSwap', function (event) {
+      if (!formOf(event) || event.detail.xhr.status >= 400) return;
+      if (event.detail.xhr.responseText.indexOf('data-signup-form') !== -1) return;
+      event.detail.shouldSwap = false;
+      failed(event);
+    });
+    document.addEventListener('htmx:beforeRequest', function (event) {
+      var form = formOf(event);
+      if (form) form.querySelector('[data-signup-failed]').hidden = true;
+    });
+  })();
+</script>

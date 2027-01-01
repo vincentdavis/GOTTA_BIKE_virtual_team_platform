@@ -1,0 +1,70 @@
+{% comment %}
+  The signup form, for signing up and for editing a signup: inside the dialog on the event page,
+  and on its own as the answer to a form that couldn't be saved.
+
+  Expects `signup_form` (apps.events.signup_form.form_context). It is sent with htmx and replaces
+  itself, so the dialog stays open and the rider's answers stay in it, each problem marked beside
+  its question and listed at the top. _signup_form_script.html moves focus to that list, clears
+  the marks as they are dealt with, and speaks up when the request itself fails.
+
+  No `required` attributes: the browser would stop the form at the first gap and name only that.
+{% endcomment %}
+<form id="signup-form" data-signup-form method="post" action="{{ signup_form.action }}" class="space-y-4" novalidate
+      hx-post="{{ signup_form.action }}" hx-target="this" hx-swap="outerHTML" hx-sync="this:drop"
+      hx-disabled-elt="find button[type='submit']">
+  {% csrf_token %}
+  {# Says how many are left as they are answered; the list itself is read when focus moves to it. #}
+  <p class="sr-only" role="status" data-signup-status></p>
+  <div data-signup-failed hidden tabindex="-1" role="alert" class="rounded-box bg-error text-error-content p-3 text-sm scroll-mt-4">
+    That didn&rsquo;t go through, but your answers are still here. Try again. If it keeps failing, you may have been signed out, so reload the page.
+  </div>
+  {% if signup_form.error %}
+  <div data-signup-summary tabindex="-1" role="group" aria-labelledby="signup-error" class="rounded-box bg-error text-error-content p-3 text-sm scroll-mt-4">
+    <p id="signup-error" class="font-semibold">{{ signup_form.error }}</p>
+    {% if signup_form.error_link %}
+    <a href="{{ signup_form.error_link.url }}" class="inline-block underline py-1.5">{{ signup_form.error_link.label }}</a>
+    {% endif %}
+  </div>
+  {% elif signup_form.problems %}
+  <div data-signup-summary tabindex="-1" role="group" aria-labelledby="signup-problem-count" class="rounded-box bg-error text-error-content p-3 text-sm scroll-mt-4">
+    <p id="signup-problem-count" class="font-semibold" data-signup-count>{{ signup_form.problems|length }} answer{{ signup_form.problems|pluralize }} still needed</p>
+    <ul>
+      {% for problem in signup_form.problems %}
+      <li><a href="#signup-field-{{ problem.name }}" data-signup-jump="signup-field-{{ problem.name }}" class="block underline py-1.5 wrap-anywhere">{{ problem.label }}</a></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% for choice in signup_form.choices %}
+  <div id="signup-field-{{ choice.name }}" data-signup-field role="group" aria-labelledby="signup-label-{{ choice.name }}"
+       {% if choice.problem %}data-problem aria-describedby="signup-problem-{{ choice.name }}"{% endif %}
+       class="form-control {% if choice.problem %}{% include "events/_signup_problem_classes.html" %}{% endif %}">
+    <div class="label" id="signup-label-{{ choice.name }}">
+      <span class="label-text">{{ choice.label }}{% if choice.required %} <span class="text-error" aria-hidden="true">*</span><span class="sr-only">(required)</span>{% endif %}</span>
+    </div>
+    <div class="flex flex-wrap gap-3">
+      {% for option in choice.options %}
+      <label class="label cursor-pointer gap-2">
+        <input type="checkbox" name="{{ choice.name }}" value="{{ option }}" class="checkbox checkbox-sm"{% if option in choice.chosen %} checked{% endif %}>
+        <span class="label-text">{{ option }}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% include "events/_signup_problem.html" with name=choice.name problem=choice.problem %}
+  </div>
+  {% endfor %}
+
+  {% include "events/_signup_question_fields.html" with fields=signup_form.questions %}
+
+  <div class="form-control w-full">
+    <label class="label" for="signup_notes">
+      <span class="label-text">Notes</span>
+    </label>
+    <textarea name="notes" id="signup_notes" class="textarea textarea-bordered w-full" rows="3" placeholder="Any notes for the people running this event (optional)">{{ signup_form.notes }}</textarea>
+  </div>
+  <div class="modal-action">
+    <button type="button" class="btn btn-ghost" onclick="this.closest('dialog').close()">Cancel</button>
+    <button type="submit" class="btn btn-primary">{% if signup_form.editing %}Save Changes{% else %}Sign Up{% endif %}</button>
+  </div>
+</form>

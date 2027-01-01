@@ -945,53 +945,10 @@
       {% endif %}
       {% if event.signups_open %}
         {% if user_signup and user_signup.status == "registered" %}
-        <dialog id="edit_signup_modal" class="modal">
+        <dialog id="edit_signup_modal" class="modal" aria-labelledby="signup-dialog-title">
           <div class="modal-box">
-            <h3 class="text-lg font-bold mb-4">Edit Signup</h3>
-            <form method="post" action="{% url 'events:event_signup_edit' event.pk %}" class="space-y-4">
-              {% csrf_token %}
-              {% if event.timezone_options %}
-              <div class="form-control w-full">
-                <label class="label">
-                  <span class="label-text">Timezone{% if event.timezone_required %} <span class="text-error">*</span>{% endif %}</span>
-                </label>
-                <div class="flex flex-wrap gap-3">
-                  {% for tz in event.timezone_options %}
-                  <label class="label cursor-pointer gap-2">
-                    <input type="checkbox" name="signup_timezone" value="{{ tz }}" class="checkbox checkbox-sm"{% if tz in user_signup.signup_timezone %} checked{% endif %}>
-                    <span class="label-text">{{ tz }}</span>
-                  </label>
-                  {% endfor %}
-                </div>
-              </div>
-              {% endif %}
-              {% if event.squad_gender_required and event.squad_gender_options %}
-              <div class="form-control w-full">
-                <label class="label">
-                  <span class="label-text">Squad Gender Preference <span class="text-error">*</span></span>
-                </label>
-                <div class="flex flex-wrap gap-3">
-                  {% for g in event.squad_gender_options %}
-                  <label class="label cursor-pointer gap-2">
-                    <input type="checkbox" name="signup_squad_gender" value="{{ g }}" class="checkbox checkbox-sm"{% if g in user_signup.signup_squad_gender %} checked{% endif %}>
-                    <span class="label-text">{{ g }}</span>
-                  </label>
-                  {% endfor %}
-                </div>
-              </div>
-              {% endif %}
-              {% include "events/_signup_question_fields.html" with fields=signup_question_fields %}
-              <div class="form-control w-full">
-                <label class="label" for="edit_signup_notes">
-                  <span class="label-text">Notes</span>
-                </label>
-                <textarea name="notes" id="edit_signup_notes" class="textarea textarea-bordered w-full" rows="3" placeholder="Any notes for the people running this event (optional)">{{ user_signup.notes }}</textarea>
-              </div>
-              <div class="modal-action">
-                <button type="button" class="btn btn-ghost" onclick="document.getElementById('edit_signup_modal').close()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Save Changes</button>
-              </div>
-            </form>
+            <h3 id="signup-dialog-title" class="text-lg font-bold mb-4">Edit Signup</h3>
+            {% include "events/_signup_form.html" %}
             <div class="divider">or</div>
             <form method="post" action="{% url 'events:event_signup_delete' event.pk %}" onsubmit="return confirm('Are you sure you want to remove your signup?')">
               {% csrf_token %}
@@ -1001,9 +958,9 @@
           <form method="dialog" class="modal-backdrop"><button>close</button></form>
         </dialog>
         {% else %}
-        <dialog id="signup_modal" class="modal">
+        <dialog id="signup_modal" class="modal" aria-labelledby="signup-dialog-title">
           <div class="modal-box">
-            <h3 class="text-lg font-bold mb-4">Sign Up for {{ event.title }}</h3>
+            <h3 id="signup-dialog-title" class="text-lg font-bold mb-4">Sign Up for {{ event.title }}</h3>
             {% if signup_blockers %}
             {% comment %}
               The event's signup requirements (apps.events.signup_requirements) are not met: say
@@ -1057,50 +1014,7 @@
             {% if event.signup_instructions %}
             <div class="prose prose-sm max-w-none mb-4">{{ event.signup_instructions|render_markdown }}</div>
             {% endif %}
-            <form method="post" action="{% url 'events:event_signup' event.pk %}" class="space-y-4">
-              {% csrf_token %}
-              {% if event.timezone_options %}
-              <div class="form-control w-full">
-                <label class="label">
-                  <span class="label-text">Timezone{% if event.timezone_required %} <span class="text-error">*</span>{% endif %}</span>
-                </label>
-                <div class="flex flex-wrap gap-3">
-                  {% for tz in event.timezone_options %}
-                  <label class="label cursor-pointer gap-2">
-                    <input type="checkbox" name="signup_timezone" value="{{ tz }}" class="checkbox checkbox-sm">
-                    <span class="label-text">{{ tz }}</span>
-                  </label>
-                  {% endfor %}
-                </div>
-              </div>
-              {% endif %}
-              {% if event.squad_gender_required and event.squad_gender_options %}
-              <div class="form-control w-full">
-                <label class="label">
-                  <span class="label-text">Squad Gender Preference <span class="text-error">*</span></span>
-                </label>
-                <div class="flex flex-wrap gap-3">
-                  {% for g in event.squad_gender_options %}
-                  <label class="label cursor-pointer gap-2">
-                    <input type="checkbox" name="signup_squad_gender" value="{{ g }}" class="checkbox checkbox-sm">
-                    <span class="label-text">{{ g }}</span>
-                  </label>
-                  {% endfor %}
-                </div>
-              </div>
-              {% endif %}
-              {% include "events/_signup_question_fields.html" with fields=signup_question_fields %}
-              <div class="form-control w-full">
-                <label class="label" for="signup_notes">
-                  <span class="label-text">Notes</span>
-                </label>
-                <textarea name="notes" id="signup_notes" class="textarea textarea-bordered w-full" rows="3" placeholder="Any notes for the people running this event (optional)"></textarea>
-              </div>
-              <div class="modal-action">
-                <button type="button" class="btn btn-ghost" onclick="document.getElementById('signup_modal').close()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Sign Up</button>
-              </div>
-            </form>
+            {% include "events/_signup_form.html" %}
             {% endif %}
           </div>
           <form method="dialog" class="modal-backdrop"><button>close</button></form>
@@ -1508,6 +1422,7 @@
 </script>
 {% endif %}
 
+{% if event.signups_open %}{% include "events/_signup_form_script.html" %}{% endif %}
 <script>
   // Share-a-signup-link button, plus the ?signup=1 landing it produces.
   (function () {

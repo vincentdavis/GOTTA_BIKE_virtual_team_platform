@@ -27,6 +27,7 @@ from django.utils import timezone
 from django.utils.cache import patch_vary_headers
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from django_htmx.http import HttpResponseClientRedirect
 
 from apps.accounts.decorators import discord_permission_required, team_member_required
 from apps.accounts.discord_service import (
@@ -84,11 +85,10 @@ from apps.events.models import (
     Squad,
     SquadMember,
 )
+from apps.events.signup_form import SignupAnswers, form_context, read_answers
 from apps.events.signup_questions import (
     MAX_QUESTIONS_PER_EVENT,
     active_questions,
-    build_question_fields,
-    parse_custom_answers,
     resolve_signup_answers,
 )
 from apps.events.signup_requirements import blocker_details, missing_phrase, requirement_phrase, signup_blockers
@@ -1709,9 +1709,6 @@ def event_detail_view(request: HttpRequest, pk: int) -> HttpResponse:
 
     signup_questions = active_questions(event)
     can_export_signups = _can_export_event_signups(request.user, event)
-    signup_question_fields = build_question_fields(
-        signup_questions, user_signup.custom_answers if user_signup else None
-    )
 
     # Answer facets are built only for event admins. Non-admins can reach this page with
     # show_signups on, and they see a names-only list; handing them the answer payload
@@ -1741,7 +1738,7 @@ def event_detail_view(request: HttpRequest, pk: int) -> HttpResponse:
             "user_signup": user_signup,
             "signup_blockers": signup_blocker_details,
             "signup_questions": signup_questions,
-            "signup_question_fields": signup_question_fields,
+            "signup_form": form_context(event, user_signup, questions=signup_questions),
             "answer_facets": answer_facets,
             "answer_payload": answer_payload,
             "answer_panel_open": answer_panel_open,
@@ -3373,6 +3370,66 @@ def event_delete_view(request: HttpRequest, pk: int) -> HttpResponse:
     return redirect("events:event_list")
 
 
+def _signup_refused(
+    request: HttpRequest,
+    event: Event,
+    signup: EventSignup | None,
+    sent: SignupAnswers,
+    *,
+    error: str = "",
+    error_link: tuple[str, str] | None = None,
+) -> HttpResponse:
+    """Answer a signup form that can't be saved, keeping what the rider filled in.
+
+    The page sends the form with htmx, which gets it back with the answers and every problem
+    marked, to swap into the dialog it has open. A plain POST gets a message and the event page.
+
+    Args:
+        request: The HTTP request.
+        event: The event.
+        signup: The rider's signup, if they have one.
+        sent: What they sent.
+        error: Why it was refused, when that is not about an answer. Those are only marked
+            once the form could be saved otherwise.
+        error_link: Where to go about ``error``, as a URL and its text.
+
+    Returns:
+        The form, or a redirect to the event page.
+
+    """
+    if error:
+        sent.problems = []
+    else:
+        logfire.info(
+            "Event signup form sent with answers missing",
+            event_id=event.pk,
+            user_id=request.user.id,
+            fields=[problem.name for problem in sent.problems],
+        )
+    if request.htmx:
+        context = form_context(event, signup, sent=sent, error=error, error_link=error_link)
+        return render(request, "events/_signup_form.html", {"signup_form": context})
+    messages.error(request, error or " ".join(problem.sentence for problem in sent.problems))
+    return redirect("events:event_detail", pk=event.pk)
+
+
+def _signup_saved(request: HttpRequest, event: Event, message: str) -> HttpResponse:
+    """Answer a saved signup form: the event page, loaded afresh, with a message.
+
+    Args:
+        request: The HTTP request.
+        event: The event.
+        message: What to tell the rider.
+
+    Returns:
+        A redirect, as htmx needs it when the form was sent that way.
+
+    """
+    messages.success(request, message)
+    url = reverse("events:event_detail", args=[event.pk])
+    return HttpResponseClientRedirect(url) if request.htmx else redirect(url)
+
+
 @login_required
 @team_member_required()
 @require_POST
@@ -3384,21 +3441,28 @@ def event_signup_view(request: HttpRequest, pk: int) -> HttpResponse:
         pk: The event primary key.
 
     Returns:
-        Redirect to event detail page.
+        Redirect to event detail page, or the form again when htmx sent one that can't be saved.
 
     """
     event = get_object_or_404(Event, pk=pk)
+    sent = read_answers(event, request.POST)
+    # Opens the dialog again, on whatever it now has to offer this rider.
+    reopen_url = f"{reverse('events:event_detail', args=[pk])}?signup=1"
 
     if not event.signups_open:
-        messages.error(request, "Signups are not open for this event.")
-        return redirect("events:event_detail", pk=pk)
+        return _signup_refused(request, event, None, sent, error="Signups are not open for this event.")
 
     # Withdrawing keeps the row, and the pair is unique, so signing up again brings that row
     # back rather than adding a second. Only a live signup means "already signed up" -- the
     # page offers a withdrawn rider the Sign up button, which used to end right here.
     existing = event.signups.filter(user=request.user).first()
     if existing and existing.status == EventSignup.Status.REGISTERED:
-        messages.warning(request, "You are already signed up for this event.")
+        already = "You are already signed up for this event."
+        if request.htmx:
+            # ``None``, not their signup: this is the sign up form, sent from a page loaded before.
+            link = (reopen_url, "See or edit your signup")
+            return _signup_refused(request, event, None, sent, error=already, error_link=link)
+        messages.warning(request, already)
         return redirect("events:event_detail", pk=pk)
 
     blockers = signup_blockers(event, request.user)
@@ -3406,48 +3470,16 @@ def event_signup_view(request: HttpRequest, pk: int) -> HttpResponse:
         logfire.info(
             "Event signup refused by signup requirements", event_id=pk, user_id=request.user.id, blockers=blockers
         )
-        messages.error(
-            request,
-            f"You can't sign up yet: this event requires {requirement_phrase(blockers)}. "
-            "Press Sign up to see how to fix it.",
-        )
-        return redirect("events:event_detail", pk=pk)
+        refusal = f"You can't sign up yet: this event requires {requirement_phrase(blockers)}."
+        if not request.htmx:
+            refusal += " Press Sign up to see how to fix it."
+        link = (reopen_url, "See how to fix it")
+        return _signup_refused(request, event, None, sent, error=refusal, error_link=link)
 
-    signup_timezone = []
-    if event.timezone_options:
-        signup_timezone = request.POST.getlist("signup_timezone")
-        if event.timezone_required and not signup_timezone:
-            messages.error(request, "Please select at least one timezone.")
-            return redirect("events:event_detail", pk=pk)
-        invalid = [tz for tz in signup_timezone if tz not in event.timezone_options]
-        if invalid:
-            messages.error(request, "Invalid timezone selection.")
-            return redirect("events:event_detail", pk=pk)
+    if sent.problems:
+        return _signup_refused(request, event, None, sent)
 
-    signup_squad_gender = []
-    if event.squad_gender_required and event.squad_gender_options:
-        signup_squad_gender = request.POST.getlist("signup_squad_gender")
-        if not signup_squad_gender:
-            messages.error(request, "Please select at least one squad gender preference.")
-            return redirect("events:event_detail", pk=pk)
-        invalid = [g for g in signup_squad_gender if g not in event.squad_gender_options]
-        if invalid:
-            messages.error(request, "Invalid squad gender preference selection.")
-            return redirect("events:event_detail", pk=pk)
-
-    notes = request.POST.get("notes", "").strip()
-
-    custom_answers, answer_error = parse_custom_answers(event, request.POST)
-    if answer_error:
-        messages.error(request, answer_error)
-        return redirect("events:event_detail", pk=pk)
-
-    answers = {
-        "signup_timezone": signup_timezone,
-        "signup_squad_gender": signup_squad_gender,
-        "notes": notes,
-        "custom_answers": custom_answers,
-    }
+    answers = sent.values()
     if existing:
         for field, value in answers.items():
             setattr(existing, field, value)
@@ -3461,8 +3493,8 @@ def event_signup_view(request: HttpRequest, pk: int) -> HttpResponse:
         event_id=pk,
         event_title=event.title,
         user_id=request.user.id,
-        signup_timezone=signup_timezone,
-        signup_squad_gender=signup_squad_gender,
+        signup_timezone=sent.signup_timezone,
+        signup_squad_gender=sent.signup_squad_gender,
         signed_up_again=existing is not None,
     )
     from apps.events.tasks import enqueue_signup_notification
@@ -3470,7 +3502,7 @@ def event_signup_view(request: HttpRequest, pk: int) -> HttpResponse:
     enqueue_signup_notification(signup, request=request)
 
     # Grant any timezone/region roles this event maps for the options the rider picked.
-    _apply_timezone_roles(request.user, event, after=signup_timezone, admin_user_id=request.user.id)
+    _apply_timezone_roles(request.user, event, after=sent.signup_timezone, admin_user_id=request.user.id)
 
     # Grant the event's Discord role on signup (if configured and the rider has Discord linked).
     # The squad self-join flow already assigns event_role; plain event signup was missing it.
@@ -3503,8 +3535,7 @@ def event_signup_view(request: HttpRequest, pk: int) -> HttpResponse:
                 "You're signed up, but the event Discord role couldn't be assigned. Contact an admin.",
             )
 
-    messages.success(request, "You have signed up for this event!")
-    return redirect("events:event_detail", pk=pk)
+    return _signup_saved(request, event, "You have signed up for this event!")
 
 
 @login_required
@@ -3518,68 +3549,40 @@ def event_signup_edit_view(request: HttpRequest, pk: int) -> HttpResponse:
         pk: The event primary key.
 
     Returns:
-        Redirect to event detail page.
+        Redirect to event detail page, or the form again when htmx sent one that can't be saved.
 
     """
     event = get_object_or_404(Event, pk=pk)
     signup = get_object_or_404(EventSignup, event=event, user=request.user, status=EventSignup.Status.REGISTERED)
-
-    signup_timezone = []
-    if event.timezone_options:
-        signup_timezone = request.POST.getlist("signup_timezone")
-        if event.timezone_required and not signup_timezone:
-            messages.error(request, "Please select at least one timezone.")
-            return redirect("events:event_detail", pk=pk)
-        invalid = [tz for tz in signup_timezone if tz not in event.timezone_options]
-        if invalid:
-            messages.error(request, "Invalid timezone selection.")
-            return redirect("events:event_detail", pk=pk)
-
-    signup_squad_gender = []
-    if event.squad_gender_required and event.squad_gender_options:
-        signup_squad_gender = request.POST.getlist("signup_squad_gender")
-        if not signup_squad_gender:
-            messages.error(request, "Please select at least one squad gender preference.")
-            return redirect("events:event_detail", pk=pk)
-        invalid = [g for g in signup_squad_gender if g not in event.squad_gender_options]
-        if invalid:
-            messages.error(request, "Invalid squad gender preference selection.")
-            return redirect("events:event_detail", pk=pk)
-
-    custom_answers, answer_error = parse_custom_answers(event, request.POST, existing=signup.custom_answers)
-    if answer_error:
-        messages.error(request, answer_error)
-        return redirect("events:event_detail", pk=pk)
+    sent = read_answers(event, request.POST, existing=signup.custom_answers)
+    if sent.problems:
+        return _signup_refused(request, event, signup, sent)
 
     previous_timezone = list(signup.signup_timezone or [])
     previous_answers = signup_message.answers_of(signup)
-    signup.signup_timezone = signup_timezone
-    signup.signup_squad_gender = signup_squad_gender
-    signup.notes = request.POST.get("notes", "").strip()
-    signup.custom_answers = custom_answers
-    signup.save(
-        update_fields=["signup_timezone", "signup_squad_gender", "notes", "custom_answers", "updated_at"]
-    )
+    answers = sent.values()
+    for field, value in answers.items():
+        setattr(signup, field, value)
+    signup.save(update_fields=[*answers, "updated_at"])
     logfire.info(
         "Event signup updated",
         event_id=pk,
         event_title=event.title,
         user_id=request.user.id,
-        signup_timezone=signup_timezone,
-        signup_squad_gender=signup_squad_gender,
+        signup_timezone=sent.signup_timezone,
+        signup_squad_gender=sent.signup_squad_gender,
     )
     # Reconcile timezone/region roles: grant newly-picked options, and drop ones the
     # rider deselected unless they still earn the role elsewhere.
     _apply_timezone_roles(
-        request.user, event, before=previous_timezone, after=signup_timezone, admin_user_id=request.user.id
+        request.user, event, before=previous_timezone, after=sent.signup_timezone, admin_user_id=request.user.id
     )
 
     from apps.events.tasks import enqueue_signup_update
 
     enqueue_signup_update(signup, previous_answers, request=request)
 
-    messages.success(request, "Your signup has been updated.")
-    return redirect("events:event_detail", pk=pk)
+    return _signup_saved(request, event, "Your signup has been updated.")
 
 
 @login_required
