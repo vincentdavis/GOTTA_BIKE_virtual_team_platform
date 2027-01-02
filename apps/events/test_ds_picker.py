@@ -7,6 +7,9 @@ could be handed that role.
 The results page also used to say "No DS assigned" for a race that had one, because its first
 load built the race cards itself and left the DS out. The search skips people already added, so
 a captain could neither see nor find the person.
+
+And a DS is meant to have the squad's role until their race is over: the Discord access checks
+must not call it a mistake, and the race card says when somebody is without it.
 """
 
 from datetime import date, timedelta
@@ -18,8 +21,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.models import GuildMember
-from apps.events import ds_service
-from apps.events.models import AvailabilityGrid, AvailabilitySlotSelection, Event, SlotDS, Squad
+from apps.events import ds_service, squad_access, squad_roles
+from apps.events.models import AvailabilityGrid, AvailabilitySlotSelection, Event, SlotDS, Squad, SquadMember
+from apps.events.tasks import remove_expired_ds_roles
 
 pytestmark = pytest.mark.django_db
 
@@ -219,3 +223,235 @@ def test_a_ds_who_is_no_longer_a_member_can_still_be_removed(client, event_admin
     assert response.status_code == 200
     assert not SlotDS.objects.exists()
     assert remove_role.call_count == 1
+
+
+# ---- The squad role a DS holds ----
+
+MEMBER = {"permission_overrides": {"team_member": True}}
+SQUAD_ROLE = {"999": "Squad A"}
+ADD_ROLE = "apps.events.ds_service.add_discord_role"
+REMOVE_ROLE = "apps.events.ds_service.remove_discord_role"
+
+
+def _later_race(race, days=4):
+    return AvailabilitySlotSelection.objects.create(
+        grid=race.grid, name="Race 2", slot_date=race.slot_date + timedelta(days=days), slot_time="19:00"
+    )
+
+
+def _finish(race, days_ago=2):
+    race.slot_date = date.today() - timedelta(days=days_ago)
+    race.save(update_fields=["slot_date"])
+
+
+def _squad_role_row(squad):
+    squad_access.annotate([squad], {squad.pk: []}, role_names={}, public_channel_ids=None)
+    return next(row for row in squad.access.rows if row.label == "Squad role, not on squad")
+
+
+def test_a_current_ds_is_not_flagged_for_holding_the_squad_role(user_model, race):
+    squad = race.grid.squad
+    helper = _person(user_model, "Robin", 1, discord_roles=SQUAD_ROLE, **MEMBER)
+    assert _squad_role_row(squad).summary == "1"
+
+    SlotDS.objects.create(selection=race, user=helper, role_was_assigned=True)
+    assert _squad_role_row(squad).ok is True
+
+    # The race is over: nobody has to act until the sweep has had its turn.
+    _finish(race)
+    assert _squad_role_row(squad).ok is True
+    SlotDS.objects.update(role_removed_at=timezone.now())
+    assert _squad_role_row(squad).summary == "1"
+
+
+def test_a_race_is_current_until_it_is_over(user_model, race):
+    SlotDS.objects.create(selection=race, user=_person(user_model, "Robin", 1))
+
+    for hours_ago, current in ((1, True), (4, False)):
+        start = timezone.now() - timedelta(hours=hours_ago)
+        race.slot_date, race.slot_time = start.date(), start.strftime("%H:%M")
+        race.save(update_fields=["slot_date", "slot_time"])
+        assert bool(squad_roles.current_ds(["999"])) is current
+
+
+def test_the_channel_access_list_labels_a_ds(client, superuser, user_model, race):
+    client.force_login(superuser)
+    squad = race.grid.squad
+    squad.discord_channel_id = 2001
+    squad.save(update_fields=["discord_channel_id"])
+    for number, name in ((1, "Robin"), (2, "Casey")):
+        person = _person(user_model, name, number)
+        GuildMember.objects.create(
+            discord_id=person.discord_id, username=name, display_name=name, roles=["999"], user=person
+        )
+    SlotDS.objects.create(selection=race, user=user_model.objects.get(first_name="Robin"))
+    channel = {
+        "name": "squad-a",
+        "permission_overwrites": [
+            {"id": "1", "type": 0, "allow": "0", "deny": "1024"},
+            {"id": "999", "type": 0, "allow": "1024", "deny": "0"},
+        ],
+    }
+    guild_roles = [{"id": "1", "name": "@everyone", "permissions": "0"}, {"id": "999", "name": "A", "permissions": "0"}]
+
+    with (
+        override_config(GUILD_ID=1),
+        patch("apps.accounts.discord_service.get_channel", return_value=channel),
+        patch("apps.accounts.discord_service.get_guild_roles", return_value=guild_roles),
+    ):
+        body = client.get(reverse("events:squad_channel_access", args=[squad.event_id, squad.pk])).content.decode()
+
+    robin = body.split("<span>Robin</span>", 1)[1].split("</li>", 1)[0]
+    casey = body.split("<span>Casey</span>", 1)[1].split("</li>", 1)[0]
+    assert "DS for a race to come" in robin
+    assert "DS for a race to come" not in casey
+
+
+@pytest.mark.parametrize(
+    ("roles", "over", "warned"), [({}, False, True), (SQUAD_ROLE, False, False), ({}, True, False)]
+)
+def test_the_race_card_warns_when_a_ds_lacks_the_role(client, event_admin, user_model, race, roles, over, warned):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, discord_roles=roles, **MEMBER)
+    SlotDS.objects.create(selection=race, user=helper)
+    if over:
+        _finish(race)
+    grid = race.grid
+
+    page = client.get(reverse("events:availability_results", args=[grid.squad.event_id, grid.squad_id, grid.pk]))
+
+    assert (_url("slot_ds_give_role", race, helper.pk) in page.content.decode()) is warned
+
+
+def test_adding_a_ds_says_when_discord_refuses_the_role(client, event_admin, user_model, race):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+
+    with patch(ADD_ROLE, return_value=False):
+        body = _body(client.post(_url("slot_ds_add", race, helper.pk)))
+
+    assert "Discord didn't accept the role for Robin Example" in body
+    assert _url("slot_ds_give_role", race, helper.pk) in body
+    assert SlotDS.objects.get().role_was_assigned is False
+
+
+def test_adding_a_ds_says_when_the_squad_has_no_role(client, event_admin, user_model, race):
+    client.force_login(event_admin)
+    Squad.objects.update(team_discord_role=0)
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+
+    with patch(ADD_ROLE) as add_role:
+        body = _body(client.post(_url("slot_ds_add", race, helper.pk)))
+
+    assert "This squad has no Discord role to give" in body
+    assert "Give role</button>" not in body
+    assert add_role.call_count == 0
+
+
+def test_give_role_gives_it_and_the_sweep_takes_it_back(client, event_admin, user_model, race):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+    # Swept once, then the race was moved to a later day.
+    SlotDS.objects.create(selection=race, user=helper, role_was_assigned=True, role_removed_at=timezone.now())
+
+    with patch(ADD_ROLE, return_value=True) as add_role:
+        body = _body(client.post(_url("slot_ds_give_role", race, helper.pk)))
+
+    add_role.assert_called_once_with(helper.discord_id, "999")
+    assert "has the squad's Discord role now" in body
+    assert "Give role</button>" not in body
+
+    _finish(race)
+    with patch(REMOVE_ROLE, return_value=True) as remove_role:
+        assert remove_expired_ds_roles.call()["removed"] == 1
+    remove_role.assert_called_once_with(helper.discord_id, "999")
+
+
+def test_give_role_says_when_discord_refuses(client, event_admin, user_model, race):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+    SlotDS.objects.create(selection=race, user=helper)
+
+    with patch(ADD_ROLE, return_value=False):
+        body = _body(client.post(_url("slot_ds_give_role", race, helper.pk)))
+
+    assert "Discord didn't accept the role for Robin Example" in body
+    assert "Give role</button>" in body
+
+
+@pytest.mark.parametrize(("member", "over", "said"), [(False, False, "current team member"), (True, True, "is over")])
+def test_give_role_is_refused(client, event_admin, user_model, race, member, over, said):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, permission_overrides={"team_member": member})
+    SlotDS.objects.create(selection=race, user=helper)
+    if over:
+        _finish(race)
+
+    with patch(ADD_ROLE, return_value=True) as add_role:
+        body = _body(client.post(_url("slot_ds_give_role", race, helper.pk)))
+
+    assert said in body
+    assert add_role.call_count == 0
+
+
+def test_give_role_needs_a_ds_and_somebody_who_manages_the_squad(client, event_admin, team_member, user_model, race):
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+    url = _url("slot_ds_give_role", race, helper.pk)
+    with patch(ADD_ROLE, return_value=True) as add_role:
+        client.force_login(event_admin)
+        assert client.post(url).status_code == 404
+        SlotDS.objects.create(selection=race, user=helper)
+        client.force_login(team_member)
+        assert client.post(url).status_code == 403
+    assert add_role.call_count == 0
+
+
+def test_ds_of_two_races_keeps_the_role_until_the_second_is_over(client, event_admin, user_model, race):
+    client.force_login(event_admin)
+    helper = _person(user_model, "Robin", 1, **MEMBER)
+    second = _later_race(race)
+    with patch(ADD_ROLE, return_value=True):
+        client.post(_url("slot_ds_add", race, helper.pk))
+        client.post(_url("slot_ds_add", second, helper.pk))
+
+    with patch(REMOVE_ROLE, return_value=True) as remove_role:
+        _finish(race)
+        remove_expired_ds_roles.call()
+        assert remove_role.call_count == 0
+        _finish(second, days_ago=1)
+        remove_expired_ds_roles.call()
+        assert remove_role.call_count == 1
+
+
+def test_a_rider_who_leaves_the_squad_while_ds_keeps_the_role_until_the_race_is_over(user_model, race, event_admin):
+    from apps.events.views import _unassign_role_unless_earned
+
+    squad = race.grid.squad
+    rider = _person(user_model, "Robin", 1, discord_roles=SQUAD_ROLE, **MEMBER)
+    membership = SquadMember.objects.create(squad=squad, user=rider, status=SquadMember.Status.MEMBER)
+    SlotDS.objects.create(selection=race, user=rider)  # held the role already, so not ours yet
+    membership.delete()
+
+    with (
+        patch("apps.events.views.remove_discord_role", return_value=True) as from_leaving,
+        patch(REMOVE_ROLE, return_value=True) as from_sweep,
+    ):
+        _unassign_role_unless_earned(rider, squad.team_discord_role, "squad", admin_user_id=event_admin.pk)
+        assert from_leaving.call_count == 0
+        _finish(race)
+        remove_expired_ds_roles.call()
+        assert from_sweep.call_count == 1
+
+
+def test_the_sweep_leaves_a_role_another_squad_gives_them(user_model, race):
+    squad = race.grid.squad
+    rider = _person(user_model, "Robin", 1, discord_roles=SQUAD_ROLE, **MEMBER)
+    SlotDS.objects.create(selection=race, user=rider, role_was_assigned=True)
+    other = Squad.objects.create(event=squad.event, name="Squad B", team_discord_role=squad.team_discord_role)
+    SquadMember.objects.create(squad=other, user=rider, status=SquadMember.Status.MEMBER)
+    _finish(race)
+
+    with patch(REMOVE_ROLE, return_value=True) as remove_role:
+        remove_expired_ds_roles.call()
+
+    assert remove_role.call_count == 0

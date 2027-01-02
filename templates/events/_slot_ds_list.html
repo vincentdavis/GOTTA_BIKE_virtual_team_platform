@@ -8,4 +8,19 @@
   {% empty %}
   <span class="text-xs text-base-content/40">No DS assigned</span>
   {% endfor %}
+  {% comment %}
+    Without the squad's Discord role a DS can't see its private channel, so tagging them there
+    reaches nobody. Discord can refuse the role, or somebody can take it away afterwards.
+  {% endcomment %}
+  {% for ds in ds_list %}
+  {% if ds.lacks_role %}
+  <div class="w-full border-l-4 border-warning bg-warning/10 pl-2 pr-1 py-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+    <p class="text-xs">
+      <strong>{{ ds.display_name }}</strong> doesn't have the squad's Discord role, so they may not see its channel or get tags.
+    </p>
+    <button type="button" class="btn btn-sm" aria-label="Give {{ ds.display_name }} the squad's Discord role"
+            data-on:click="@post('{% url 'events:slot_ds_give_role' event.pk squad.pk grid.pk selection.pk ds.user.pk %}', {headers: {'X-CSRFToken': '{{ csrf_token }}'}})">Give role</button>
+  </div>
+  {% endif %}
+  {% endfor %}
 </div>

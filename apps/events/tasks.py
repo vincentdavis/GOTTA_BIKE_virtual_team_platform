@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.accounts.discord_service import send_discord_channel_message, send_discord_dm
-from apps.events import ds_service
+from apps.events import ds_service, series
 from apps.events.availability_post import refresh_post
 from apps.events.models import EventSignup, SlotDS
 from apps.events.signup_message import answers_of, build_message, changed_keys
@@ -275,9 +275,9 @@ def remove_expired_ds_roles() -> dict:
     """Remove squad roles from Directeurs Sportifs whose races have finished.
 
     Daily sweep: for each DS we gave the squad role to (``role_was_assigned``) whose race
-    start is in the past and that hasn't been handled yet, remove the role — but only if it
-    is safe to do so (the DS isn't a squad member/captain and has no other still-active DS
-    assignment for the same squad). Each handled assignment is stamped ``role_removed_at``.
+    is over and that hasn't been handled yet, remove the role — but only if it is safe to do so
+    (the DS isn't a squad member/captain and isn't DS of a later race, which then takes the
+    role over). Each handled assignment is stamped ``role_removed_at``.
 
     Returns:
         Dict with ``checked``, ``removed``, and ``kept`` counts.
@@ -289,15 +289,13 @@ def remove_expired_ds_roles() -> dict:
     )
     checked = removed = kept = 0
     for ds in pending:
-        if ds.selection.race_datetime_utc >= now:
+        if not series.race_is_over(ds.selection.race_datetime_utc, now):
             continue  # race not finished yet
         checked += 1
-        squad = ds.selection.grid.squad
-        if ds_service.should_remove_squad_role(ds.user, squad, exclude_slot_ds_pk=ds.pk):
-            ds_service.remove_squad_role(ds.user, squad)
+        if ds_service.release_squad_role(ds):
             removed += 1
         else:
-            kept += 1  # entitled (member/captain) or another active DS assignment keeps the role
+            kept += 1  # entitled (member/captain), DS of a later race, or Discord refused
         ds.role_removed_at = now
         ds.save(update_fields=["role_removed_at"])
 

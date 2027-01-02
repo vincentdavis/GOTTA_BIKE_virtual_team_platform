@@ -1,6 +1,18 @@
 <div id="ds-results-{{ selection.pk }}" class="mt-1 flex flex-col gap-0.5">
-  {% if refused %}
-  <span role="alert" class="text-xs px-1">{{ refused }} isn't a current team member, so they can't be added as a DS.</span>
+  {% if notice %}
+  <p role="{% if notice == 'role_given' %}status{% else %}alert{% endif %}" class="text-xs px-1">
+    {% if notice == "not_member" %}
+    {{ name }} isn't a current team member, so they can't be a DS or have the squad's Discord role.
+    {% elif notice == "no_role" %}
+    This squad has no Discord role to give, so {{ name }} may not see its channel. Set one on the Edit Squad page.
+    {% elif notice == "role_failed" %}
+    Discord didn't accept the role for {{ name }}. Try Give role again in a minute, or give it to them in Discord.
+    {% elif notice == "race_over" %}
+    This race is over, so {{ name }} doesn't need the squad's Discord role any more.
+    {% elif notice == "role_given" %}
+    {{ name }} has the squad's Discord role now, so you can tag them in its channel and the race's thread.
+    {% endif %}
+  </p>
   {% endif %}
   {% for r in results %}
   <button type="button" class="btn btn-ghost btn-xs justify-start"

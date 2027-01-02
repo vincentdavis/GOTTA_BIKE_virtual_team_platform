@@ -676,8 +676,9 @@ def _unassign_role_unless_earned(user, role_id: int, kind: str, *, admin_user_id
     A role can be shared: one captain role for every squad's captains, or next season's
     squads set up on this season's roles. Taking it away because the rider left one squad
     would cut them out of every other squad using it, so it stays while any squad of an
-    event that has not ended still gives it (``squad_roles.still_earns``). Call this
-    *after* the membership or captaincy has been removed.
+    event that has not ended still gives it, or the rider is DS of a race still to come
+    (``squad_roles.still_earns``). Call this *after* the membership or captaincy has been
+    removed.
 
     Args:
         user: The rider.
@@ -694,12 +695,15 @@ def _unassign_role_unless_earned(user, role_id: int, kind: str, *, admin_user_id
         return None
     if squad_roles.still_earns(user, role_id, kind):
         logfire.info(
-            "Kept Discord role - rider still earns it from another squad",
+            "Kept Discord role - rider still earns it from another squad or as DS",
             user_id=user.id,
             role_id=str(role_id),
             kind=kind,
             admin_user_id=admin_user_id,
         )
+        if kind == "squad":
+            # If being DS is what earns it now, the sweep must take it back after the race.
+            ds_service.hand_over_role(user, role_id)
         return None
     return _unassign_discord_role(user, role_id, admin_user_id=admin_user_id)
 
@@ -4609,6 +4613,12 @@ def squad_channel_access_view(request: HttpRequest, event_pk: int, squad_pk: int
         if did
     }
     viewer_ids = {str(m.discord_id) for m in viewers}
+    # Somebody helping with a race of this squad still to come is meant to be here.
+    ds_user_ids = {
+        ds.user_id
+        for ds in squad_roles.current_ds([squad.team_discord_role])
+        if ds.selection.grid.squad_id == squad.pk
+    }
 
     def _label(member) -> str:
         """Best available display name for a guild member.
@@ -4626,7 +4636,11 @@ def squad_channel_access_view(request: HttpRequest, event_pk: int, squad_pk: int
         "overwrites": describe_overwrites(overwrites, role_names),
         # The point of the page: people who can read the channel without being on the squad.
         "outsiders": sorted(
-            ({"name": _label(m), "member": m} for m in viewers if str(m.discord_id) not in roster_discord_ids),
+            (
+                {"name": _label(m), "member": m, "is_ds": m.user is not None and m.user.pk in ds_user_ids}
+                for m in viewers
+                if str(m.discord_id) not in roster_discord_ids
+            ),
             key=lambda row: row["name"].lower(),
         ),
         # The mirror: on the squad but shut out of its own channel.
@@ -9193,10 +9207,6 @@ def _enriched_slot_selections(request: HttpRequest, grid: AvailabilityGrid) -> t
 
         utc_dt = dt.combine(sel.slot_date, dt.strptime(sel.slot_time, "%H:%M").time(), tzinfo=ZoneInfo("UTC"))  # noqa: DTZ007  # clock-only parse, no date used
         local_dt = utc_dt.astimezone(ZoneInfo(display_tz))
-        ds_list = [
-            {"user": d, "display_name": d.get_full_name() or d.discord_username}
-            for d in sel.directeurs_sportifs.all()
-        ]
         # "Raced" once a confirmed race is over, as on My Events.
         status_label, status_class = _race_status_badge(sel, utc_dt, now)
         enriched_selections.append({
@@ -9204,7 +9214,7 @@ def _enriched_slot_selections(request: HttpRequest, grid: AvailabilityGrid) -> t
             "status_label": status_label,
             "status_class": status_class,
             "enriched_users": enriched_users,
-            "ds_list": ds_list,
+            "ds_list": _ds_rows(sel, grid.squad),
             "local_date": local_dt.strftime("%Y-%m-%d"),
             "local_time": local_dt.strftime("%H:%M"),
             "local_day": local_dt.strftime("%a"),
@@ -9244,6 +9254,39 @@ def _render_slot_selections_partial(
     return HttpResponse(html)
 
 
+def _ds_rows(selection: AvailabilitySlotSelection, squad: Squad) -> list[dict]:
+    """List a race's DSs for its card, and say who is without the squad's Discord role.
+
+    Args:
+        selection: The scheduled race.
+        squad: Its squad.
+
+    Returns:
+        One dict per DS: ``user``, ``display_name`` and ``lacks_role``, which is never set once
+        the race is over, as the role is then taken back.
+
+    """
+    over = series.race_is_over(selection.race_datetime_utc)
+    return [
+        {
+            "user": user,
+            "display_name": _ds_name(user),
+            "lacks_role": not over and ds_service.lacks_squad_role(user, squad),
+        }
+        for user in selection.directeurs_sportifs.all()
+    ]
+
+
+def _ds_name(user: User) -> str:
+    """Name a DS for a captain.
+
+    Returns:
+        Their full name, or their Discord name without one.
+
+    """
+    return user.get_full_name() or user.discord_username or "This person"
+
+
 def _render_ds_list(request: HttpRequest, event: Event, squad: Squad, grid: AvailabilityGrid, selection) -> str:
     """Render the DS chips list partial (target ``#ds-list-<pk>``) for a slot.
 
@@ -9251,15 +9294,46 @@ def _render_ds_list(request: HttpRequest, event: Event, squad: Squad, grid: Avai
         The rendered ``_slot_ds_list.html`` HTML string.
 
     """
-    ds_list = [
-        {"user": d, "display_name": d.get_full_name() or d.discord_username}
-        for d in selection.directeurs_sportifs.all()
-    ]
     return render_to_string(
         "events/_slot_ds_list.html",
-        {"selection": selection, "ds_list": ds_list, "event": event, "squad": squad, "grid": grid},
+        {
+            "selection": selection,
+            "ds_list": _ds_rows(selection, squad),
+            "event": event,
+            "squad": squad,
+            "grid": grid,
+        },
         request=request,
     )
+
+
+def _ds_response(request: HttpRequest, selection: AvailabilitySlotSelection, *, notice: str = "", name: str = ""):
+    """Redraw a race's DS list, and say what happened below the search box.
+
+    Args:
+        request: The HTTP request.
+        selection: The scheduled race.
+        notice: Which message ``_slot_ds_results.html`` shows, or blank to clear the results.
+        name: Who it is about.
+
+    Returns:
+        A Datastar SSE response patching both.
+
+    """
+    grid = selection.grid
+    squad = grid.squad
+    list_html = _render_ds_list(request, squad.event, squad, grid, selection)
+    results_html = render_to_string(
+        "events/_slot_ds_results.html",
+        {"selection": selection, "squad": squad, "notice": notice, "name": name},
+        request=request,
+    )
+
+    def events_gen():
+        yield ServerSentEventGenerator.patch_elements(list_html)
+        yield ServerSentEventGenerator.patch_elements(results_html)
+
+    return DatastarResponse(events_gen())
 
 
 def _post_ds_added_to_thread(selection, ds_user) -> None:
@@ -9354,12 +9428,7 @@ def slot_ds_add_view(
             squad_id=squad.pk,
             admin_user_id=request.user.id,
         )
-        refused_html = render_to_string(
-            "events/_slot_ds_results.html",
-            {"selection": selection, "refused": ds_user.get_full_name() or ds_user.discord_username or "This person"},
-            request=request,
-        )
-        return DatastarResponse(ServerSentEventGenerator.patch_elements(refused_html))
+        return _ds_response(request, selection, notice="not_member", name=_ds_name(ds_user))
 
     ds, created = SlotDS.objects.get_or_create(
         selection=selection, user=ds_user, defaults={"added_by": request.user}
@@ -9378,14 +9447,59 @@ def slot_ds_add_view(
             admin_user_id=request.user.id,
         )
 
-    list_html = _render_ds_list(request, event, squad, grid, selection)
-    cleared_results = f'<div id="ds-results-{selection.pk}"></div>'
+    notice = ""
+    if not squad.team_discord_role:
+        notice = "no_role"
+    elif ds_service.lacks_squad_role(ds_user, squad):
+        notice = "role_failed"
+    return _ds_response(request, selection, notice=notice, name=_ds_name(ds_user))
 
-    def events_gen():
-        yield ServerSentEventGenerator.patch_elements(list_html)
-        yield ServerSentEventGenerator.patch_elements(cleared_results)
 
-    return DatastarResponse(events_gen())
+@login_required
+@team_member_required()
+@require_POST
+def slot_ds_give_role_view(
+    request: HttpRequest, event_pk: int, squad_pk: int, grid_pk: str, slot_pk: int, user_id: int
+) -> HttpResponse:
+    """Datastar: give a race's DS the squad role they are missing.
+
+    Discord can refuse the role when they are added, and somebody can take it away there
+    afterwards. The assignment is marked as having given it, so the daily sweep takes it back
+    after the race; that is also why it is refused once the race is over.
+
+    Returns:
+        A Datastar SSE response patching the slot's DS list and saying what happened.
+
+    """
+    event = get_object_or_404(Event, pk=event_pk)
+    squad = get_object_or_404(Squad, pk=squad_pk, event=event)
+    grid = get_object_or_404(AvailabilityGrid, pk=grid_pk, squad=squad)
+    selection = get_object_or_404(AvailabilitySlotSelection, pk=slot_pk, grid=grid)
+    if not _can_manage_squad_availability(request.user, squad):
+        return HttpResponse("Permission denied", status=403)
+
+    ds = get_object_or_404(SlotDS.objects.select_related("user"), selection=selection, user_id=user_id)
+    notice = ""
+    if not ds_service.can_be_ds(ds.user):
+        notice = "not_member"
+    elif series.race_is_over(selection.race_datetime_utc):
+        notice = "race_over"
+    elif ds_service.lacks_squad_role(ds.user, squad):
+        given = ds_service.assign_squad_role(ds.user, squad, actor_id=request.user.id)
+        if given:
+            ds.role_was_assigned = True
+            ds.role_removed_at = None
+            ds.save(update_fields=["role_was_assigned", "role_removed_at"])
+        notice = "role_given" if given else "role_failed"
+    logfire.info(
+        "DS squad role asked for again",
+        selection_id=selection.pk,
+        ds_user_id=ds.user_id,
+        squad_id=squad.pk,
+        outcome=notice or "already_held",
+        admin_user_id=request.user.id,
+    )
+    return _ds_response(request, selection, notice=notice, name=_ds_name(ds.user))
 
 
 @login_required
@@ -9409,12 +9523,7 @@ def slot_ds_remove_view(
 
     ds = SlotDS.objects.filter(selection=selection, user_id=user_id).select_related("user").first()
     if ds:
-        if (
-            ds.role_was_assigned
-            and ds.role_removed_at is None
-            and ds_service.should_remove_squad_role(ds.user, squad, exclude_slot_ds_pk=ds.pk)
-        ):
-            ds_service.remove_squad_role(ds.user, squad, actor_id=request.user.id)
+        ds_service.release_squad_role(ds, actor_id=request.user.id)
         logfire.info(
             "DS removed from race",
             selection_id=selection.pk,

@@ -60,6 +60,7 @@ from apps.events.views import (
     signup_question_edit_view,
     signup_questions_view,
     slot_ds_add_view,
+    slot_ds_give_role_view,
     slot_ds_remove_view,
     slot_ds_search_view,
     slot_selection_archive_thread_view,
@@ -315,6 +316,11 @@ urlpatterns = [
         "<int:event_pk>/squads/<int:squad_pk>/availability/<uuid:grid_pk>/slots/<int:slot_pk>/ds/remove/<int:user_id>/",
         slot_ds_remove_view,
         name="slot_ds_remove",
+    ),
+    path(
+        "<int:event_pk>/squads/<int:squad_pk>/availability/<uuid:grid_pk>/slots/<int:slot_pk>/ds/give-role/<int:user_id>/",
+        slot_ds_give_role_view,
+        name="slot_ds_give_role",
     ),
     path(
         "<int:event_pk>/squads/<int:squad_pk>/availability/<uuid:grid_pk>/slots/<int:slot_pk>/create-thread/",

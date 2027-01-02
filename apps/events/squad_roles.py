@@ -5,13 +5,16 @@ them on purpose: one captain role for every squad's captains, or next season's e
 set up on this season's squad roles. So "should this rider hold the role?" is asked of
 every squad that uses it, not of one:
 
-* the squad role is earned by riding in, or leading, any squad using it as its squad role;
+* the squad role is earned by riding in, or leading, any squad using it as its squad role,
+  and by being the Directeur Sportif (DS) of a race that squad has not finished yet;
 * the captain role by captaining or vice-captaining any squad using it as its captain role
   (who may hold one *without* earning it here is ``captain_roles.may_hold``);
 * the region role by riding in any squad using it as its region role.
 
 Only squads of events that have not ended count. An ended event's rosters stay in the
-database, and counting them would keep a reused role on nearly everyone for good.
+database, and counting them would keep a reused role on nearly everyone for good. A DS
+counts until their race is over (``series.race_is_over``), whatever the event's dates, and
+then until the daily sweep has taken back a role we gave them.
 
 Holding a squad's captain role also lets someone manage that squad
 (``views._can_manage_squad_availability``), but only while that squad is the only one
@@ -24,9 +27,11 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import TYPE_CHECKING
 
+from django.db.models import Q
 from django.utils import timezone
 
-from apps.events.models import Event, Squad, SquadMember
+from apps.events import series
+from apps.events.models import Event, SlotDS, Squad, SquadMember
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -55,8 +60,48 @@ def live_squads():
     return Squad.objects.filter(event__end_date__gte=timezone.localdate())
 
 
+def _role_ids(role_ids: Iterable) -> set[int]:
+    """Clean up a list of role ids.
+
+    Returns:
+        The ids as ints, without blanks and zeros.
+
+    """
+    return {int(role_id) for role_id in role_ids if role_id and str(role_id) != "0"}
+
+
+def current_ds(role_ids: Iterable, *, until_swept: bool = False) -> list[SlotDS]:
+    """Return the DS assignments whose race is not over, on squads using these squad roles.
+
+    Args:
+        role_ids: Discord role ids, as ints or strings; blanks and zeros are skipped.
+        until_swept: Also return those of finished races whose role we gave and the daily
+            sweep (``tasks.remove_expired_ds_roles``) has yet to take back.
+
+    Returns:
+        The assignments, with their race and squad loaded.
+
+    """
+    ids = _role_ids(role_ids)
+    if not ids:
+        return []
+    now = timezone.now()
+    wanted = Q(selection__slot_date__gte=(now - series.RACE_OVER_AFTER).date())
+    if until_swept:
+        wanted |= Q(role_was_assigned=True, role_removed_at__isnull=True)
+    found = SlotDS.objects.filter(wanted, selection__grid__squad__team_discord_role__in=ids).select_related(
+        "selection__grid__squad"
+    )
+    return [
+        ds
+        for ds in found
+        if (until_swept and ds.role_was_assigned and ds.role_removed_at is None)
+        or not series.race_is_over(ds.selection.race_datetime_utc, now)
+    ]
+
+
 def earners(role_ids: Iterable, kind: str) -> dict[str, set[int]]:
-    """Map each role to the users who earn it from a squad of an event that has not ended.
+    """Map each role to the users who earn it: from a squad of an event not ended, or as DS.
 
     Args:
         role_ids: Discord role ids, as ints or strings; blanks and zeros are skipped.
@@ -66,8 +111,26 @@ def earners(role_ids: Iterable, kind: str) -> dict[str, set[int]]:
         Role id (as a string) -> user ids. Roles nobody earns are absent.
 
     """
+    found = _roster_earners(role_ids, kind)
+    if kind == "squad":
+        for ds in current_ds(role_ids, until_swept=True):
+            found[str(ds.selection.grid.squad.team_discord_role)].add(ds.user_id)
+    return found
+
+
+def _roster_earners(role_ids: Iterable, kind: str) -> dict[str, set[int]]:
+    """Map each role to the users whose place in a squad earns it, leaving DSs out.
+
+    Args:
+        role_ids: As :func:`earners`.
+        kind: As :func:`earners`.
+
+    Returns:
+        As :func:`earners`.
+
+    """
     field = ROLE_FIELDS[kind]
-    ids = {int(role_id) for role_id in role_ids if role_id and str(role_id) != "0"}
+    ids = _role_ids(role_ids)
     found: dict[str, set[int]] = defaultdict(set)
     if not ids:
         return found
@@ -96,10 +159,25 @@ def still_earns(user, role_id, kind: str) -> bool:
         kind: "squad", "captain" or "region".
 
     Returns:
-        True if some squad of an event that has not ended still gives them the role.
+        True if some squad of an event that has not ended still gives them the role, or a
+        race still to come does, as its DS.
 
     """
     return bool(role_id) and user.pk in earners([role_id], kind).get(str(role_id), set())
+
+
+def rides_or_leads(user, role_id) -> bool:
+    """Say whether a user earns a squad role by their place in a squad, not only as a DS.
+
+    Args:
+        user: The rider.
+        role_id: The Discord role id.
+
+    Returns:
+        True if they ride in or lead a squad using it, of an event that has not ended.
+
+    """
+    return bool(role_id) and user.pk in _roster_earners([role_id], "squad").get(str(role_id), set())
 
 
 def shared_captain_roles(squads: Iterable[Squad]) -> set[str]:

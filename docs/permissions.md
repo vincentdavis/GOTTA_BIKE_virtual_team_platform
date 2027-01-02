@@ -100,7 +100,10 @@ captain-role holders for the relevant squad or event. These helpers live in `app
   threads. Allows `event_admin`, superusers, the squad's captain/vice-captain, holders of `Squad.discord_captain_role`,
   and holders of the parent `Event.head_captain_role_id`. They can also add a race's Directeurs Sportifs (DS). Only
   current team members can be one (`team_member` permission, Discord linked, still in the Discord server), because a
-  DS is given the squad's Discord role. The rule is `can_be_ds()` in `apps/events/ds_service.py`.
+  DS is given the squad's Discord role. The rule is `can_be_ds()` in `apps/events/ds_service.py`. A DS may hold the
+  role until their race is over, so the Discord access checks don't flag them (`squad_roles.earners()`). If they are
+  without it, the race card says so and offers **Give role**. The daily `remove_expired_ds_roles` task takes the role
+  back after their last race.
 - `_can_view_v_report(user, event)` — view the V Report for an event. Allows `event_admin`, superusers, captains/
   vice-captains of any squad in the event, and holders of `Event.head_captain_role_id`.
 - `_can_manage_event_roles(user, event)` — manage Discord role setup for an event. Allows `assign_roles` permission

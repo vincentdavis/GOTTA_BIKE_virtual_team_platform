@@ -4,7 +4,10 @@ A DS is any current team member helping with a scheduled race (``can_be_ds`` is 
 ``search_candidates`` what the picker offers). When added they are given the
 squad's Discord role; after the race a daily sweep removes it. We only remove a role we
 actually assigned, and never strip a role the user holds for another reason (squad member,
-captain/vice-captain, or DS on another still-active race for the same squad).
+captain/vice-captain, or DS of another race still to come).
+
+The role itself can go missing: Discord can refuse it, or somebody can take it away there. The
+race card then says so (``lacks_squad_role``) and offers to give it again.
 
 This module deliberately depends only on models + discord_service (no views), so the
 background task can import it without pulling in the view layer.
@@ -18,6 +21,7 @@ from django.db.models import Q
 from apps.accounts.discord_service import add_discord_role, remove_discord_role
 from apps.accounts.membership import has_left_guild
 from apps.accounts.models import GuildMember, User
+from apps.events import squad_roles
 from apps.events.models import SlotDS, Squad, SquadMember
 
 SEARCH_LIMIT = 8
@@ -137,10 +141,28 @@ def remove_squad_role(user, squad: Squad, *, actor_id: int | None = None) -> boo
     return True
 
 
+def lacks_squad_role(user, squad: Squad) -> bool:
+    """Whether a DS of this squad is without the role that opens its channel.
+
+    Read from the roles the bot has reported (``User.discord_roles``), so it costs no Discord
+    call. False when the squad has no role to give.
+
+    Args:
+        user: The DS user.
+        squad: The squad.
+
+    Returns:
+        True if the squad has a Discord role and the user doesn't hold it.
+
+    """
+    return bool(squad.team_discord_role and user.discord_id and not user.has_discord_role(squad.team_discord_role))
+
+
 def user_entitled_to_squad_role(user, squad: Squad) -> bool:
     """Whether ``user`` should keep the squad role for a reason other than a DS assignment.
 
-    True if they are a current member of the squad or a captain/vice-captain.
+    True if they are a current member of the squad or a captain/vice-captain, or are either in
+    another squad that uses the same role, of an event that has not ended (``squad_roles``).
 
     Args:
         user: The user to check.
@@ -152,32 +174,53 @@ def user_entitled_to_squad_role(user, squad: Squad) -> bool:
     """
     if squad.squad_members.filter(user=user, status=SquadMember.Status.MEMBER).exists():
         return True
-    return squad.captains.filter(pk=user.pk).exists() or squad.vice_captains.filter(pk=user.pk).exists()
+    if squad.captains.filter(pk=user.pk).exists() or squad.vice_captains.filter(pk=user.pk).exists():
+        return True
+    return squad_roles.rides_or_leads(user, squad.team_discord_role)
 
 
-def should_remove_squad_role(user, squad: Squad, *, exclude_slot_ds_pk: int | None = None) -> bool:
-    """Whether it is safe to strip the squad role from a (former) DS.
+def hand_over_role(user, role_id, *, exclude_slot_ds_pk: int | None = None) -> bool:
+    """Leave the squad role to the user's DS assignments for races still to come, if any.
 
-    Safe only when the user is not otherwise entitled (member/captain) and has no other
-    still-active DS assignment for the same squad (so multiple races don't strip each other).
+    The reason they were given it has gone -- an earlier race is over, or they left the squad --
+    but they are DS again later. Those assignments are marked as the ones that gave it, so the
+    daily sweep takes it back after the last of them rather than never.
 
     Args:
         user: The DS user.
-        squad: The squad.
+        role_id: The Discord role id.
         exclude_slot_ds_pk: A SlotDS pk to ignore (the one being removed/handled).
 
     Returns:
-        True if the squad role can be removed.
+        True if there is such an assignment, so the role must stay.
 
     """
-    if not squad.team_discord_role:
+    later = [ds.pk for ds in squad_roles.current_ds([role_id]) if ds.user_id == user.pk and ds.pk != exclude_slot_ds_pk]
+    if later:
+        SlotDS.objects.filter(pk__in=later).update(role_was_assigned=True, role_removed_at=None)
+    return bool(later)
+
+
+def release_squad_role(slot_ds: SlotDS, *, actor_id: int | None = None) -> bool:
+    """Take back the squad role a DS assignment gave, when nothing else earns it.
+
+    Call it when the assignment ends: the DS is taken off the race, or the race is over. The
+    role stays when we didn't give it, when the user rides in or leads a squad using it, and
+    when they are DS of a later race, which then takes it over (``hand_over_role``).
+
+    Args:
+        slot_ds: The assignment, still in the database.
+        actor_id: Acting admin user id (or None for the scheduled task), for logging.
+
+    Returns:
+        True if the role was removed, or was already gone.
+
+    """
+    if not slot_ds.role_was_assigned or slot_ds.role_removed_at:
         return False
-    if user_entitled_to_squad_role(user, squad):
+    user, squad = slot_ds.user, slot_ds.selection.grid.squad
+    if not squad.team_discord_role or user_entitled_to_squad_role(user, squad):
         return False
-    others = SlotDS.objects.filter(
-        user=user,
-        selection__grid__squad=squad,
-        role_was_assigned=True,
-        role_removed_at__isnull=True,
-    ).exclude(pk=exclude_slot_ds_pk)
-    return not others.exists()
+    if hand_over_role(user, squad.team_discord_role, exclude_slot_ds_pk=slot_ds.pk):
+        return False
+    return remove_squad_role(user, squad, actor_id=actor_id)

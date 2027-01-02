@@ -1844,7 +1844,7 @@ def test_ds_assign_squad_role_only_when_not_held(user_model):
 
 
 @pytest.mark.django_db
-def test_ds_should_remove_respects_membership(user_model):
+def test_ds_role_entitlement_respects_membership(user_model):
     today = date.today()
     event = Event.objects.create(title="E", start_date=today, end_date=today + timedelta(days=7), visible=True)
     squad, _grid, _sel = _ds_squad_grid_slot(event)
@@ -1852,11 +1852,11 @@ def test_ds_should_remove_respects_membership(user_model):
     from apps.events.models import SquadMember
 
     outsider = _ds_user(user_model, discord_id="900200")
-    assert ds_service.should_remove_squad_role(outsider, squad, exclude_slot_ds_pk=None) is True
+    assert ds_service.user_entitled_to_squad_role(outsider, squad) is False
 
     member = _ds_user(user_model, discord_id="900201")
     SquadMember.objects.create(squad=squad, user=member, status=SquadMember.Status.MEMBER)
-    assert ds_service.should_remove_squad_role(member, squad, exclude_slot_ds_pk=None) is False
+    assert ds_service.user_entitled_to_squad_role(member, squad) is True
 
 
 @pytest.mark.django_db

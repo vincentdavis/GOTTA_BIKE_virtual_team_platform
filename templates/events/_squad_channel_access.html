@@ -23,6 +23,7 @@
       {% for row in outsiders %}
       <li class="flex items-center gap-2">
         <span>{{ row.name }}</span>
+        {% if row.is_ds %}<span class="badge badge-neutral badge-xs">DS for a race to come</span>{% endif %}
         {% if row.member.user %}<a href="{% url 'accounts:public_profile' row.member.user.pk %}" class="link link-primary text-xs">profile</a>{% endif %}
       </li>
       {% endfor %}
