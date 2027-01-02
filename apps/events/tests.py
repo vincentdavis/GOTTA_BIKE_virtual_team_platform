@@ -1801,6 +1801,7 @@ def _ds_user(user_model, name="DS", discord_id="900001", roles=None):
         discord_id=discord_id,
         discord_username=name.lower(),
         discord_roles=roles or {},
+        permission_overrides={"team_member": True},
     )
 
 

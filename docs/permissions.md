@@ -98,7 +98,9 @@ captain-role holders for the relevant squad or event. These helpers live in `app
 
 - `_can_manage_squad_availability(user, squad)` — manage availability grids, build scheduled races, create Discord
   threads. Allows `event_admin`, superusers, the squad's captain/vice-captain, holders of `Squad.discord_captain_role`,
-  and holders of the parent `Event.head_captain_role_id`.
+  and holders of the parent `Event.head_captain_role_id`. They can also add a race's Directeurs Sportifs (DS). Only
+  current team members can be one (`team_member` permission, Discord linked, still in the Discord server), because a
+  DS is given the squad's Discord role. The rule is `can_be_ds()` in `apps/events/ds_service.py`.
 - `_can_view_v_report(user, event)` — view the V Report for an event. Allows `event_admin`, superusers, captains/
   vice-captains of any squad in the event, and holders of `Event.head_captain_role_id`.
 - `_can_manage_event_roles(user, event)` — manage Discord role setup for an event. Allows `assign_roles` permission

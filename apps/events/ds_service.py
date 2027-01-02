@@ -1,6 +1,7 @@
 """Directeur Sportif (DS) squad-role logic, shared by the DS views and the daily sweep.
 
-A DS is any team member helping with a scheduled race. When added they are given the
+A DS is any current team member helping with a scheduled race (``can_be_ds`` is the rule, and
+``search_candidates`` what the picker offers). When added they are given the
 squad's Discord role; after the race a daily sweep removes it. We only remove a role we
 actually assigned, and never strip a role the user holds for another reason (squad member,
 captain/vice-captain, or DS on another still-active race for the same squad).
@@ -9,10 +10,72 @@ This module deliberately depends only on models + discord_service (no views), so
 background task can import it without pulling in the view layer.
 """
 
+from itertools import islice
+
 import logfire
+from django.db.models import Q
 
 from apps.accounts.discord_service import add_discord_role, remove_discord_role
+from apps.accounts.membership import has_left_guild
+from apps.accounts.models import GuildMember, User
 from apps.events.models import SlotDS, Squad, SquadMember
+
+SEARCH_LIMIT = 8
+
+
+def can_be_ds(user: User) -> bool:
+    """Whether ``user`` may be added as a DS: a current team member with Discord linked.
+
+    Adding a DS hands over the squad's Discord role, and with it the squad's private channels,
+    so a guest or somebody who has left must not get one. Race Verified, squad membership and
+    an event signup are not needed.
+
+    Args:
+        user: The person to check.
+
+    Returns:
+        True if they may be added.
+
+    """
+    return bool(user.is_active and user.discord_id and user.is_team_member and not has_left_guild(user))
+
+
+def search_candidates(query: str, *, exclude_ids: set[int], limit: int = SEARCH_LIMIT) -> tuple[list[User], bool]:
+    """Find the people the DS picker offers for a typed name.
+
+    Every word must match one of the names, so a full name finds its owner although first and
+    last name are separate fields.
+
+    Team membership is checked in Python: ``has_permission`` walks overrides, Discord roles and
+    legacy roles, and a second copy of that order as a query would drift from it. The limit is
+    applied after that check, so people who can't be a DS never crowd out somebody who can.
+
+    Args:
+        query: The typed text, matched against first, last and Discord names.
+        exclude_ids: Users already DS on the race.
+        limit: The most people to return.
+
+    Returns:
+        Matching people who pass ``can_be_ds``, by name, and whether more match than are returned.
+
+    """
+    matches = (
+        User.objects
+        .filter(is_active=True)
+        .exclude(pk__in=exclude_ids)
+        .exclude(discord_id="")
+        .exclude(discord_id__in=GuildMember.objects.filter(date_left__isnull=False).values("discord_id"))
+        .order_by("first_name", "last_name")
+    )
+    for word in query.split():
+        matches = matches.filter(
+            Q(first_name__icontains=word)
+            | Q(last_name__icontains=word)
+            | Q(discord_username__icontains=word)
+            | Q(discord_nickname__icontains=word)
+        )
+    found = list(islice((user for user in matches if user.is_team_member), limit + 1))
+    return found[:limit], len(found) > limit
 
 
 def assign_squad_role(user, squad: Squad, *, actor_id: int | None = None) -> bool:

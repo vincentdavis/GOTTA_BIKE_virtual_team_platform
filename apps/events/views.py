@@ -6728,40 +6728,10 @@ def availability_results_view(request: HttpRequest, event_pk: int, squad_pk: int
     # Slot selections with selected user IDs for pre-filling the modal
     selections_json = _slot_modal_selections(slot_selections)
 
-    # Build enriched slot selections for initial render
-    enriched_selections = []
-    for sel in slot_selections:
-        enriched_sel_users = []
-        for user in sel.selected_users.all():
-            zp = zp_by_zwid.get(user.zwid)
-            zr = rider_stats.zr_fields(profiles.get(user.zwid) if user.zwid else None, gender=user.gender)
-            zp_cat = ZP_DIV_TO_CATEGORY.get(zp.div, "") if zp and zp.div else ""
-            zp_cat_w = ZP_DIV_TO_CATEGORY.get(zp.divw, "") if zp and zp.divw else ""
-            enriched_sel_users.append({
-                "user": user,
-                "display_name": user.get_full_name() or user.discord_username,
-                "zwid": user.zwid,
-                "is_race_ready": user.is_race_ready,
-                "is_extra_verified": user.is_extra_verified,
-                "in_zwiftpower": zp is not None,
-                "zp_category": zp_cat,
-                "zp_category_w": zp_cat_w,
-                **{key: zr[key] for key in rider_stats.TOOLTIP_FIELDS},
-                "squad_role": roles.get(user.pk, ""),
-            })
-        utc_dt = datetime.combine(
-            sel.slot_date,
-            datetime.strptime(sel.slot_time, "%H:%M").time(),  # noqa: DTZ007  # clock-only parse, no date used
-            tzinfo=ZoneInfo("UTC"),
-        )
-        local_dt = utc_dt.astimezone(display_zone)
-        enriched_selections.append({
-            "selection": sel,
-            "enriched_users": enriched_sel_users,
-            "local_date": local_dt.strftime("%Y-%m-%d"),
-            "local_time": local_dt.strftime("%H:%M"),
-            "local_day": local_dt.strftime("%a"),
-        })
+    # The same cards every later refresh draws. This page once built its own, which left out
+    # each race's DS and its status wording: a DS added here was gone on reload, and the
+    # search then skipped them as already added.
+    enriched_selections, _ = _enriched_slot_selections(request, grid)
 
     logfire.debug(
         "Availability results viewed",
@@ -9168,8 +9138,8 @@ def slot_selection_delete_thread_view(
 def _enriched_slot_selections(request: HttpRequest, grid: AvailabilityGrid) -> tuple[list[dict], str]:
     """Build the scheduled-race cards ``_slot_selections_container.html`` renders.
 
-    Shared by the HTMX partial below and the race-series results page, which renders the
-    same container on first load.
+    Shared by the HTMX partial below and both results pages, which render the same container
+    on first load.
 
     Args:
         request: The HTTP request, for the viewer's timezone.
@@ -9315,6 +9285,8 @@ def slot_ds_search_view(
 ) -> HttpResponse:
     """Datastar: search team members to add as DS, patching the results list for a slot.
 
+    Only people ``ds_service.can_be_ds`` allows are offered.
+
     Returns:
         A Datastar SSE response patching the slot's ``#ds-results-<pk>`` element.
 
@@ -9328,25 +9300,23 @@ def slot_ds_search_view(
 
     q = request.GET.get("q", "").strip()
     results = []
+    more = False
     if len(q) >= 2:
         existing = set(selection.directeurs_sportifs.values_list("pk", flat=True))
-        users = (
-            User.objects.filter(
-                Q(first_name__icontains=q)
-                | Q(last_name__icontains=q)
-                | Q(discord_username__icontains=q)
-                | Q(discord_nickname__icontains=q)
-            )
-            .exclude(pk__in=existing)
-            .filter(discord_id__isnull=False)
-            .exclude(discord_id="")
-            .order_by("first_name", "last_name")[:8]
-        )
+        users, more = ds_service.search_candidates(q, exclude_ids=existing)
         results = [{"user": u, "display_name": u.get_full_name() or u.discord_username} for u in users]
 
     html = render_to_string(
         "events/_slot_ds_results.html",
-        {"selection": selection, "results": results, "event": event, "squad": squad, "grid": grid, "query": q},
+        {
+            "selection": selection,
+            "results": results,
+            "more": more,
+            "event": event,
+            "squad": squad,
+            "grid": grid,
+            "query": q,
+        },
         request=request,
     )
     return DatastarResponse(ServerSentEventGenerator.patch_elements(html))
@@ -9360,8 +9330,12 @@ def slot_ds_add_view(
 ) -> HttpResponse:
     """Datastar: add a DS to a race — assign the squad role, mention in the thread, patch the list.
 
+    Somebody who isn't a current team member is refused (``ds_service.can_be_ds``): the search
+    doesn't offer them, but a list left open can be out of date.
+
     Returns:
-        A Datastar SSE response patching the slot's DS list and clearing the search results.
+        A Datastar SSE response patching the slot's DS list and clearing the search results,
+        or saying in the results why the person wasn't added.
 
     """
     event = get_object_or_404(Event, pk=event_pk)
@@ -9372,6 +9346,21 @@ def slot_ds_add_view(
         return HttpResponse("Permission denied", status=403)
 
     ds_user = get_object_or_404(User, pk=user_id)
+    if not ds_service.can_be_ds(ds_user):
+        logfire.info(
+            "DS refused: not a current team member",
+            selection_id=selection.pk,
+            ds_user_id=ds_user.id,
+            squad_id=squad.pk,
+            admin_user_id=request.user.id,
+        )
+        refused_html = render_to_string(
+            "events/_slot_ds_results.html",
+            {"selection": selection, "refused": ds_user.get_full_name() or ds_user.discord_username or "This person"},
+            request=request,
+        )
+        return DatastarResponse(ServerSentEventGenerator.patch_elements(refused_html))
+
     ds, created = SlotDS.objects.get_or_create(
         selection=selection, user=ds_user, defaults={"added_by": request.user}
     )
